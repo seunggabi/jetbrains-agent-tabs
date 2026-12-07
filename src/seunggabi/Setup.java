@@ -33,6 +33,7 @@ public final class Setup implements ProjectActivity {
   private static boolean missingShown, hookShown, welcomeShown;
 
   @Override public Object execute(Project p, Continuation<? super Unit> c) {
+    preloadTabbing();
     ApplicationManager.getApplication().invokeLater(() -> {
       welcome(p);
       String dash = dashboard();
@@ -148,15 +149,56 @@ public final class Setup implements ProjectActivity {
     }
   }
 
+  /** Last value read or written, so the Settings page does not run `defaults` on the EDT; null until first read. */
+  private static volatile Boolean tabbing;
+
+  private static final java.util.regex.Pattern BUNDLE_ID =
+      java.util.regex.Pattern.compile("<key>CFBundleIdentifier</key>\\s*<string>([^<]+)</string>");
+
+  /**
+   * The IDE's bundle id from its Info.plist (PyCharm, WebStorm, IDEA CE…: each has its own defaults domain); IDEA when
+   * unknown. Not __CFBundleIdentifier: that names whatever launched the process, e.g. Terminal for `idea` from a shell.
+   */
+  static String bundleId(String infoPlist) {
+    java.util.regex.Matcher m = infoPlist == null ? null : BUNDLE_ID.matcher(infoPlist);
+    return m != null && m.find() ? m.group(1).trim() : "com.jetbrains.intellij";
+  }
+
+  private static volatile String domain;
+
+  private static String domain() {
+    String d = domain;
+    if (d == null) {
+      String plist;
+      try {
+        plist = java.nio.file.Files.readString(java.nio.file.Path.of(com.intellij.openapi.application.PathManager.getHomePath(), "Info.plist"));
+      } catch (IOException | RuntimeException e) {
+        plist = null;
+      }
+      domain = d = bundleId(plist);
+    }
+    return d;
+  }
+
   // macOS: open new project windows as tabs of the current window (read at IDE start)
   static boolean tabbing() {
-    return SystemInfo.isMac && "always".equals(defaults("read", "com.jetbrains.intellij", TABBING));
+    Boolean t = tabbing;
+    if (t == null) tabbing = t = SystemInfo.isMac && "always".equals(defaults("read", domain(), TABBING));
+    return t;
+  }
+
+  /** Reads the setting off the EDT ahead of the Settings page. */
+  static void preloadTabbing() {
+    if (SystemInfo.isMac) ApplicationManager.getApplication().executeOnPooledThread(Setup::tabbing);
   }
 
   static void setTabbing(boolean on) {
     if (!SystemInfo.isMac) return;
-    if (on) defaults("write", "com.jetbrains.intellij", TABBING, "always");
-    else defaults("delete", "com.jetbrains.intellij", TABBING);
+    tabbing = on;
+    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      if (on) defaults("write", domain(), TABBING, "always");
+      else defaults("delete", domain(), TABBING);
+    });
   }
 
   private static String defaults(String... args) {

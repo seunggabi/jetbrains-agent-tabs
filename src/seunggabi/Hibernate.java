@@ -95,7 +95,7 @@ final class Hibernate {
       String prev = lastStatus.put(path, st == null ? "" : st);
       if ("❓".equals(st) && !"❓".equals(prev)) {
         Notification n = new Notification("Agent Tabs", name(path) + " is waiting for your input",
-            "💤 hibernated · " + BranchTitleInfoProvider.branch(path), NotificationType.INFORMATION);
+            "💤 hibernated · " + BranchTitleInfoProvider.cachedBranch(path), NotificationType.INFORMATION);
         n.addAction(NotificationAction.createSimpleExpiring("Open", () -> wake(path)));
         n.notify(null);
       }
@@ -144,6 +144,7 @@ final class Hibernate {
   static boolean hibernate(Project p) {
     if (p.isDisposed() || p.getBasePath() == null || BranchTitleInfoProvider.home(p) || unsaved(p)) return false;
     String path = p.getBasePath();
+    BranchTitleInfoProvider.rememberBranch(path, BranchTitleInfoProvider.cachedBranch(p));
     closing++;
     ApplicationManager.getApplication().invokeLater(() -> {
       closing--;

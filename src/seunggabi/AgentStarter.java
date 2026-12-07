@@ -51,13 +51,17 @@ public final class AgentStarter implements ProjectActivity {
   /** "Start Agent" button: a new terminal tab in the project folder running the agent command. */
   static void start(Project p) {
     if (p.isDisposed() || p.getBasePath() == null) return;
-    String dash = dashboard();
-    String cmd = dash != null
-        ? command(dash, AdvancedSettings.getBoolean("branch.tab.agent.continue") && ClaudeSessions.hasTranscript(p.getBasePath()))
-        : AdvancedSettings.getString("branch.tab.agent.command").trim();
-    if (dash == null) Setup.dashboardMissing(p);
-    if (cmd.isEmpty()) return;
-    run(p, p.getBasePath(), "Claude", cmd);
+    String base = p.getBasePath();
+    // the transcript folder is listed off the EDT (it can hold thousands of files); the terminal opens back on it
+    ApplicationManager.getApplication().executeOnPooledThread(() -> {
+      String dash = dashboard();
+      boolean resume = dash != null && AdvancedSettings.getBoolean("branch.tab.agent.continue") && ClaudeSessions.hasTranscript(base);
+      ApplicationManager.getApplication().invokeLater(() -> {
+        String cmd = dash != null ? command(dash, resume) : AdvancedSettings.getString("branch.tab.agent.command").trim();
+        if (dash == null) Setup.dashboardMissing(p);
+        if (!cmd.isEmpty()) run(p, base, "Claude", cmd);
+      }, p.getDisposed());
+    });
   }
 
   /**

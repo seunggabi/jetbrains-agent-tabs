@@ -28,7 +28,8 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
   static final class State {
     String applied = "";
     String status = "";
-    String branch = "";
+    volatile String branch = "";
+    volatile boolean branchRead, branchReading; // .git/HEAD is read off the EDT: a slow disk must not stall the title timer
     boolean unseen;
     long lastActive;
     final long opened = System.currentTimeMillis(); // idle time counts from here until the frame is first active
@@ -63,10 +64,32 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     return s == null ? "" : s.branch;
   }
 
-  /** True once the first refresh has read the branch. */
+  /** True once the branch has been read at least once. */
   static boolean ready(Project p) {
     State s = p.getUserData(STATE);
-    return s != null && !s.status.isEmpty();
+    return s != null && s.branchRead && !s.status.isEmpty();
+  }
+
+  private static final java.util.Map<String, String> PATH_BRANCH = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final java.util.Set<String> PATH_READING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** Branch of a folder without an open window (hibernated), re-read off the EDT on each call; "" until the first read. */
+  static String cachedBranch(String path) {
+    if (PATH_READING.add(path)) {
+      ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        try {
+          PATH_BRANCH.put(path, branch(path));
+        } finally {
+          PATH_READING.remove(path);
+        }
+      });
+    }
+    return PATH_BRANCH.getOrDefault(path, "");
+  }
+
+  /** The branch a window had when it closed, so a hibernated folder shows it before its first read. */
+  static void rememberBranch(String path, String branch) {
+    if (path != null && !branch.isEmpty()) PATH_BRANCH.putIfAbsent(path, branch);
   }
 
   /** Last time the frame was active, else when the project opened: what idle checks count from. */
@@ -105,8 +128,21 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     if (p.isDisposed()) return;
     JFrame f = WindowManager.getInstance().getFrame(p);
     if (f == null) return;
-    String b = branch(p);
-    s.branch = b;
+    if (!s.branchReading) {
+      s.branchReading = true;
+      String path = p.getBasePath();
+      ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        try {
+          s.branch = branch(path);
+          s.branchRead = true;
+        } finally {
+          s.branchReading = false;
+        }
+      });
+    }
+    // nothing (title, ✓/❓ notifications, PR lookup) before the first read: they would all run with no branch
+    if (!s.branchRead) return;
+    String b = s.branch; // the last read: at most one tick old
     String st = status(p);
     if (f.isActive()) {
       s.unseen = false;
@@ -154,7 +190,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
    * main/master or release branches, and not in an untrusted project (gh runs git, which reads the repository config).
    */
   private static void checkPr(Project p, State s, String b) {
-    if (!AdvancedSettings.getBoolean("branch.tab.pr") || b.isEmpty() || b.equals("main") || b.equals("master") || isRelease(b)) {
+    if (!AdvancedSettings.getBoolean("branch.tab.pr") || b.isEmpty() || detached(b) || b.equals("main") || b.equals("master") || isRelease(b)) {
       s.pr = PullRequests.Pr.NONE;
       s.prBranch = b;
       return;
@@ -205,14 +241,42 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     return alias(b, AdvancedSettings.getString("branch.title.regex"), AdvancedSettings.getString("branch.title.replacement"));
   }
 
+  private static volatile Pattern aliasPattern;
+
   static String alias(String b, String re, String replacement) {
     if (re.isBlank()) return b;
     try {
-      Matcher m = Pattern.compile(re).matcher(b);
+      Pattern p = aliasPattern; // the title timer asks every second: compile once per setting value
+      if (p == null || !p.pattern().equals(re)) aliasPattern = p = Pattern.compile(re);
+      Matcher m = p.matcher(b);
       return m.find() ? m.replaceFirst(replacement) : b;
     } catch (RuntimeException e) {
       return b;
     }
+  }
+
+  /**
+   * Why `replacement` cannot be used with `re` ($3 with two groups, an unknown ${name}, a trailing backslash), or null.
+   * Checked against a pattern with the same groups that matches "", so no sample branch is needed.
+   */
+  static String replacementError(String re, String replacement) {
+    if (re.isBlank() || replacement.isEmpty()) return null;
+    try {
+      Pattern p = Pattern.compile(re);
+      StringBuilder probe = new StringBuilder();
+      java.util.Set<String> names = p.namedGroups().keySet();
+      for (String name : names) probe.append("(?<").append(name).append(">)");
+      probe.append("()".repeat(Math.max(0, p.matcher("").groupCount() - names.size())));
+      Pattern.compile(probe.toString()).matcher("").replaceFirst(replacement);
+      return null;
+    } catch (RuntimeException e) {
+      return e.getMessage();
+    }
+  }
+
+  /** A detached HEAD: branch() gives the 7-character commit. shortcut: a branch named like a short hash counts too. */
+  static boolean detached(String b) {
+    return b.matches("[0-9a-f]{7}");
   }
 
   // Opt-in: open editor count, the main per-project memory cost that can be freed without stopping terminals

@@ -101,4 +101,27 @@ class BranchTitleInfoProviderTest {
     assertFalse(BranchTitleInfoProvider.home(other.toString(), "scratch", home.toString()));
     assertFalse(BranchTitleInfoProvider.home(null, "scratch", home.toString()));
   }
+
+  @Test void replacementIsCheckedAgainstTheRegexGroups() {
+    String re = "^feature/([A-Z]+-[0-9]+)_(.+)$";
+    assertNull(BranchTitleInfoProvider.replacementError(re, "$1 $2"));
+    assertNull(BranchTitleInfoProvider.replacementError(re, "plain text"));
+    assertNotNull(BranchTitleInfoProvider.replacementError(re, "$3"), "only two groups");
+    assertNotNull(BranchTitleInfoProvider.replacementError(re, "$1\\"), "trailing backslash");
+    assertNull(BranchTitleInfoProvider.replacementError("^(?<ticket>[A-Z]+-[0-9]+)_(.+)$", "${ticket} $2"));
+    assertNotNull(BranchTitleInfoProvider.replacementError("^(?<ticket>[A-Z]+-[0-9]+)$", "${other}"));
+    assertNull(BranchTitleInfoProvider.replacementError("", "$9"), "no regex: replacement unused");
+  }
+
+  @Test void aliasFollowsARegexChange() {
+    assertEquals("ABC-1", BranchTitleInfoProvider.alias("feature/ABC-1_x", "^feature/([A-Z]+-[0-9]+)_.*$", "$1"));
+    assertEquals("x", BranchTitleInfoProvider.alias("feature/ABC-1_x", "^feature/[A-Z]+-[0-9]+_(.*)$", "$1"), "a new regex is compiled, not the cached one");
+  }
+
+  @Test void detachedHeadIsAShortHash() {
+    assertTrue(BranchTitleInfoProvider.detached("3e62f89"));
+    assertFalse(BranchTitleInfoProvider.detached("main"));
+    assertFalse(BranchTitleInfoProvider.detached("feature/3e62f89"));
+    assertFalse(BranchTitleInfoProvider.detached("3E62F89"));
+  }
 }

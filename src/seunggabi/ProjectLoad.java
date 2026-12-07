@@ -103,7 +103,7 @@ final class ProjectLoad {
     for (String path : Hibernate.hibernated()) {
       if (openPaths.contains(path)) continue;
       String st = ClaudeSessions.dashboardStatus(path);
-      out.add(new Row(null, BranchTitleInfoProvider.branch(path), "💤" + (st == null ? "" : " " + st), "", 0, 0, 0, false,
+      out.add(new Row(null, BranchTitleInfoProvider.cachedBranch(path), "💤" + (st == null ? "" : " " + st), "", 0, 0, 0, false,
           ClaudeSessions.Info.NONE, path, Hibernate.name(path), true));
     }
     return out;

@@ -27,8 +27,9 @@ final class ClaudeSessions {
   }
 
   /** Running totals per transcript, read on from the last offset; requestId dedupes a response split over lines. */
-  private static final class Totals {
+  static final class Totals {
     long offset, in, out;
+    boolean skipping; // inside a line longer than one read: drop it up to its newline
     final Set<String> seen = new java.util.HashSet<>();
   }
 
@@ -251,29 +252,50 @@ final class ClaudeSessions {
 
   // in = new input (input + cache writes); cache reads are re-sent context and would dwarf it
   private static Totals totals(Path f) {
-    Totals t = TOTALS.computeIfAbsent(f, k -> new Totals());
+    return totals(f, TOTALS.computeIfAbsent(f, k -> new Totals()), 4 << 20);
+  }
+
+  /**
+   * Adds the complete lines after t.offset, at most `cap` bytes per call: a big backlog drains over several rounds
+   * instead of one allocation per projects read in parallel. The offset moves by bytes up to the last newline, never
+   * by re-encoding decoded text (invalid UTF-8 would make it drift).
+   */
+  static Totals totals(Path f, Totals t, int cap) {
     synchronized (t) {
       try (RandomAccessFile raf = new RandomAccessFile(f.toFile(), "r")) {
         long len = raf.length();
         if (len < t.offset) { // rewritten: start over
           t.offset = t.in = t.out = 0;
           t.seen.clear();
+          t.skipping = false;
         }
         if (len == t.offset) return t;
-        byte[] buf = new byte[(int) Math.min(len - t.offset, 64L << 20)];
+        byte[] buf = new byte[(int) Math.min(len - t.offset, cap)];
         raf.seek(t.offset);
         raf.readFully(buf);
-        String text = new String(buf, StandardCharsets.UTF_8);
-        int end = text.lastIndexOf('\n'); // keep a half-written last line for the next round
-        if (end < 0) return t;
-        for (String l : text.substring(0, end).split("\n")) {
+        int from = 0;
+        if (t.skipping) {
+          int nl = 0;
+          while (nl < buf.length && buf[nl] != '\n') nl++;
+          if (nl == buf.length) { t.offset += buf.length; return t; }
+          from = nl + 1;
+          t.skipping = false;
+        }
+        int end = buf.length - 1; // keep a half-written last line for the next round
+        while (end >= from && buf[end] != '\n') end--;
+        if (end < from) {
+          if (from == 0 && buf.length == cap) { t.offset += cap; t.skipping = true; } // one line longer than a read
+          else t.offset += from;
+          return t;
+        }
+        for (String l : new String(buf, from, end - from, StandardCharsets.UTF_8).split("\n")) {
           if (!l.contains("\"type\":\"assistant\"") || !l.contains("\"usage\"")) continue;
           Matcher r = REQUEST.matcher(l);
           if (r.find() && !t.seen.add(r.group(1))) continue;
           t.in += num(INPUT, l) + num(CACHE_CREATE, l);
           t.out += num(OUTPUT, l);
         }
-        t.offset += text.substring(0, end + 1).getBytes(StandardCharsets.UTF_8).length;
+        t.offset += end + 1;
       } catch (IOException ignored) {
         // retry next round
       }
@@ -356,13 +378,22 @@ final class ClaudeSessions {
   }
 
   // /tmp is /private/tmp on macOS; tmux reports the real path
+  private static final java.util.Map<String, Set<String>> VARIANTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The path as given and resolved. Cached: the title and panel timers ask every second on the EDT, and toRealPath is
+   * disk I/O. shortcut: a symlink re-pointed while the IDE runs keeps its old target until restart.
+   */
   static Set<String> variants(String basePath) {
+    Set<String> cached = VARIANTS.get(basePath);
+    if (cached != null) return cached;
     Set<String> s = new LinkedHashSet<>();
     s.add(basePath);
     try {
       s.add(Path.of(basePath).toRealPath().toString());
-    } catch (IOException ignored) {
-      // a project folder that is gone keeps only its own path
+      VARIANTS.put(basePath, java.util.Collections.unmodifiableSet(s));
+    } catch (IOException e) {
+      // a folder that is gone keeps only its own path, and is resolved again next time
     }
     return s;
   }
