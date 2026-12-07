@@ -16,6 +16,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
+import com.intellij.openapi.wm.ex.IdeFrameEx;
 import com.intellij.openapi.wm.WindowManager;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
@@ -36,6 +37,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -167,7 +169,7 @@ final class ProjectTabs {
   private static Set<String> shownFor = Set.of();
   private static Notification note;
   private static boolean busy;
-  private static final long IDLE_MS = 3000, FULL_SCREEN_WAIT_MS = 3000, SETTLE_MS = 500, POLL_MS = 100;
+  private static final long IDLE_MS = 3000, FULL_SCREEN_WAIT_MS = 3000, SETTLE_MS = 500;
 
   static boolean fullScreen(long styleMask) {
     return (styleMask & NS_WINDOW_STYLE_MASK_FULL_SCREEN) != 0;
@@ -176,11 +178,6 @@ final class ProjectTabs {
   /** Tell the user once per distinct blocked state, and only while they are not typing or moving the mouse. */
   static boolean shouldNotify(Set<String> pending, Set<String> shownFor, long idleMs, boolean busy) {
     return !busy && !pending.isEmpty() && !pending.equals(shownFor) && idleMs >= IDLE_MS;
-  }
-
-  /** The full-screen exit is waited for this long; after that nothing is moved. */
-  static boolean waitedTooLong(long elapsedMs) {
-    return elapsedMs >= FULL_SCREEN_WAIT_MS;
   }
 
   private static void notifyIfIdle() {
@@ -206,70 +203,102 @@ final class ProjectTabs {
     if (busy) return;
     if (!SystemInfo.isMac) { force = true; sortAll(); return; }
     busy = true;
-    List<Tab> tabs = openTabs();
-    Set<ID> live = new HashSet<>();
-    for (Tab t : tabs) if (t.window() != null) live.add(t.window());
-    List<ID> back = new ArrayList<>();
-    // AppKit thread: one toggle per tab group (a toggle moves the whole group), on its selected window
-    Foundation.executeOnMainThread(true, false, () -> { try {
-      Set<ID> groups = new HashSet<>();
-      for (ID w : live) {
-        ID group = Foundation.invoke(w, "tabGroup");
-        if (group == null || ID.NIL.equals(group) || !groups.add(group)) continue;
-        ID sel = Foundation.invoke(group, "selectedWindow");
-        if (!live.contains(sel) || !fullScreen(Foundation.invoke(sel, "styleMask").longValue())) continue;
-        Foundation.invoke(sel, "toggleFullScreen:", ID.NIL);
-        back.add(sel);
-      }
-      ApplicationManager.getApplication().invokeLater(() -> awaitExit(back, System.currentTimeMillis()));
-    } catch (RuntimeException e) {
-      LOG.warn("Full screen exit failed", e);
-      ApplicationManager.getApplication().invokeLater(() -> busy = false);
-    } });
-  }
-
-  /** EDT: poll until none of the toggled windows is in full screen any more, then sort and put them back. */
-  private static void awaitExit(List<ID> back, long since) {
     Set<ID> live = new HashSet<>();
     for (Tab t : openTabs()) if (t.window() != null) live.add(t.window());
-    back.retainAll(live); // a window closed meanwhile is never touched again
-    if (back.isEmpty()) { finish(back); return; }
+    // AppKit thread: the selected window of every tab group that is in full screen (one toggle moves the whole group)
+    List<ID> fs = new ArrayList<>();
     Foundation.executeOnMainThread(true, false, () -> {
-      boolean cleared = true;
-      for (ID w : back) cleared &= !fullScreen(Foundation.invoke(w, "styleMask").longValue());
-      boolean ok = cleared;
-      ApplicationManager.getApplication().invokeLater(() -> {
-        if (ApplicationManager.getApplication().isDisposed()) return;
-        if (ok) {
-          Timer settle = new Timer((int) SETTLE_MS, e -> finish(back)); // the exit animation is still ending
-          settle.setRepeats(false);
-          settle.start();
-        } else if (waitedTooLong(System.currentTimeMillis() - since)) {
-          LOG.info("Full screen did not end in " + FULL_SCREEN_WAIT_MS + " ms: tabs not sorted, full screen not restored");
-          busy = false;
-        } else {
-          Timer again = new Timer((int) POLL_MS, e -> awaitExit(back, since));
-          again.setRepeats(false);
-          again.start();
+      try {
+        Set<ID> groups = new HashSet<>();
+        for (ID w : live) {
+          ID group = Foundation.invoke(w, "tabGroup");
+          if (group == null || ID.NIL.equals(group) || !groups.add(group)) continue;
+          ID sel = Foundation.invoke(group, "selectedWindow");
+          if (live.contains(sel) && fullScreen(Foundation.invoke(sel, "styleMask").longValue())) fs.add(sel);
         }
-      });
+      } catch (RuntimeException e) {
+        LOG.warn("Reading full screen state failed", e);
+        fs.clear();
+        ApplicationManager.getApplication().invokeLater(() -> busy = false);
+        return;
+      }
+      ApplicationManager.getApplication().invokeLater(() -> exitFullScreen(fs));
     });
   }
 
-  private static void finish(List<ID> back) {
-    if (ApplicationManager.getApplication().isDisposed()) { busy = false; return; }
+  /** IdeFrameEx.toggleFullScreen's Job completes on AppKit's "did exit/enter full screen", i.e. when the animation is over. */
+  private static List<Project> toggle(List<ID> windows, boolean on, List<kotlinx.coroutines.Job> jobs) {
+    List<Project> projects = new ArrayList<>();
+    for (Tab t : openTabs()) {
+      if (t.window() == null || !windows.contains(t.window())) continue;
+      if (WindowManager.getInstance().getIdeFrame(t.project()) instanceof IdeFrameEx f) {
+        projects.add(t.project());
+        jobs.add(f.toggleFullScreen(on));
+      }
+    }
+    return projects;
+  }
+
+  /** Runs `then` on the EDT once every job completed normally; on failure or after the limit it gives up and frees `busy`. */
+  private static void whenDone(List<kotlinx.coroutines.Job> jobs, String what, Runnable then) {
+    AtomicInteger left = new AtomicInteger(jobs.size());
+    AtomicBoolean over = new AtomicBoolean(); // one outcome only: finished, failed or timed out
+    Timer limit = new Timer((int) FULL_SCREEN_WAIT_MS, e -> {
+      if (over.compareAndSet(false, true)) {
+        LOG.info("Full screen " + what + " did not complete in " + FULL_SCREEN_WAIT_MS + " ms: nothing more is done");
+        busy = false;
+      }
+    });
+    limit.setRepeats(false);
+    limit.start();
+    Runnable ok = () -> ApplicationManager.getApplication().invokeLater(() -> {
+      limit.stop();
+      if (ApplicationManager.getApplication().isDisposed()) { busy = false; return; }
+      Timer settle = new Timer((int) SETTLE_MS, e -> {
+        try { then.run(); } catch (RuntimeException ex) { LOG.warn("Full screen follow-up failed", ex); busy = false; }
+      });
+      settle.setRepeats(false);
+      settle.start();
+    });
+    if (jobs.isEmpty()) { over.set(true); limit.stop(); ok.run(); return; }
+    for (kotlinx.coroutines.Job j : jobs) {
+      j.invokeOnCompletion(err -> {
+        if (err != null) {
+          if (over.compareAndSet(false, true)) {
+            LOG.info("Full screen " + what + " failed: " + err);
+            ApplicationManager.getApplication().invokeLater(() -> { limit.stop(); busy = false; });
+          }
+        } else if (left.decrementAndGet() == 0 && over.compareAndSet(false, true)) ok.run();
+        return kotlin.Unit.INSTANCE;
+      });
+    }
+  }
+
+  private static void exitFullScreen(List<ID> fs) {
+    try {
+      List<kotlinx.coroutines.Job> jobs = new ArrayList<>();
+      List<Project> out = toggle(fs, false, jobs);
+      whenDone(jobs, "exit", () -> finish(out));
+    } catch (RuntimeException e) {
+      LOG.warn("Leaving full screen failed", e);
+      busy = false;
+    }
+  }
+
+  /** The animation is over: sort, and once the moves have finished put the windows back into full screen. */
+  private static void finish(List<Project> out) {
     force = true;
     sortAll(() -> ApplicationManager.getApplication().invokeLater(() -> {
-      // the reorder has finished: re-enter full screen only for windows still open and out of it
-      Set<ID> live = new HashSet<>();
-      for (Tab t : openTabs()) if (t.window() != null) live.add(t.window());
-      back.retainAll(live);
-      Foundation.executeOnMainThread(true, false, () -> {
-        for (ID w : back) {
-          if (!fullScreen(Foundation.invoke(w, "styleMask").longValue())) Foundation.invoke(w, "toggleFullScreen:", ID.NIL);
+      try {
+        List<kotlinx.coroutines.Job> jobs = new ArrayList<>();
+        for (Project p : out) {
+          if (!p.isDisposed() && WindowManager.getInstance().getIdeFrame(p) instanceof IdeFrameEx f) jobs.add(f.toggleFullScreen(true));
         }
-        ApplicationManager.getApplication().invokeLater(() -> busy = false);
-      });
+        whenDone(jobs, "re-entry", () -> busy = false);
+      } catch (RuntimeException e) {
+        LOG.warn("Returning to full screen failed", e);
+        busy = false;
+      }
     }));
   }
 
