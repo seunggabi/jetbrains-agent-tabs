@@ -9,7 +9,7 @@
 
 **[⬇ Download latest](https://github.com/seunggabi/jetbrains-agent-tabs/releases/latest)** · Settings → Plugins → ⚙ → Install Plugin from Disk
 
-JetBrains IDE plugin (IntelliJ IDEA, PyCharm, WebStorm, GoLand, … — tested in IntelliJ IDEA) that appends `⏳|❓|✓ <branch>` to the project window title and manages project tabs — useful when project windows are merged into tabs on macOS, each running a coding agent. On Windows and Linux each project stays its own window; Agent Tabs numbers them in the same order and switches between them (see [Platform support](#platform-support)).
+JetBrains IDE plugin (IntelliJ IDEA, PyCharm, WebStorm, GoLand, … — tested in IntelliJ IDEA) that appends `⏳|❓|✓ <branch>` to the project window title and manages project tabs — useful when project windows are merged into tabs on macOS, each running a coding agent. On Windows and Linux each project stays its own window; Agent Tabs numbers them in the same order and switches between them (see [Platform support](#platform-support)). For a real tab bar there, add the companion plugin [Project Window Tabs](https://github.com/seunggabi/jetbrains-window-tabs).
 
 Pairs with [claude-dashboard](https://github.com/seunggabi/claude-dashboard) (`brew install seunggabi/tap/claude-dashboard && claude-dashboard setup`): every opened project gets a Claude Code session in tmux, and its state (working / waiting for you / done) shows on the tab. See [Agent status with claude-dashboard](#agent-status-with-claude-dashboard-recommended).
 
@@ -38,6 +38,7 @@ Non-matching or invalid regex falls back to the full branch name.
 |---|---|---|---|
 | Title `⏳/❓/✓ <branch>`, PR / CI, ● + notification, Project Tabs panel, hibernate, auto close editors | Yes | Yes | Yes |
 | Tab sorting (release branches last) | Yes, in the merged window tab bar | No tab bar: the same order numbers the windows (shortcuts and Project Tabs rows) | Same as Windows |
+| Tab bar | macOS merged window tabs | With [Project Window Tabs](https://github.com/seunggabi/jetbrains-window-tabs): windows stacked in one place, a toolbar tab strip in the same order with `⏳/❓/✓ <branch>` | Same as Windows |
 | Switching keys | Cmd+1…9, Cmd+[ / ], Cmd+', Cmd+0, Cmd+T | Ctrl+Alt+1…8, Ctrl+Alt+9 last, Ctrl+Alt+[ / ], Ctrl+Alt+', Ctrl+Alt+0, Ctrl+Alt+` | Ctrl+Alt+1…3, Ctrl+Alt+[ / ], Ctrl+Alt+', Ctrl+Alt+0, Ctrl+Alt+` (4…9 unbound, see below) |
 | Agent state from claude-dashboard (tmux) | Yes | No: tmux and claude-dashboard need WSL, out of the IDE's reach; use terminal titles | Yes (tmux from the package manager or Linuxbrew) |
 | ⏳ / ✓ from terminal titles | Yes | Yes | Yes |
@@ -51,7 +52,7 @@ On Windows and Linux every switching key is a keymap action (Settings → Keymap
 - Ctrl+digit, Alt+digit (tool windows), Ctrl+T and Ctrl+Alt+T (Surround With; a new terminal on Ubuntu) are left alone.
 - The keys are taken before the terminal, as on macOS. A key is left to the IDE and the terminal when its action has nothing to do (a single window, no 6th window), when another action in your keymap also uses it, or when Ctrl+Alt types a character (AltGr on Windows, e.g. `[` on a German layout).
 
-Status: the Windows/Linux code paths are covered by unit tests (window order, key mapping, AltGr) and the Plugin Verifier, but have **not been tested on a real Windows or Linux machine** yet — please open an issue if something does not work.
+Status: the Windows/Linux code paths are covered by unit tests (window order, key mapping, AltGr) and the Plugin Verifier. On a real Windows 11 machine (IntelliJ IDEA 2026.3, two project windows) the plugin loads without errors, both window titles show `✓ <branch>`, the Project Tabs panel lists both windows in order with branch, state, model and tokens, **Go** brings the selected window to the front, and the Ctrl+Alt shortcuts switch between the windows. Linux has not been run yet — please open an issue if something does not work.
 
 ## Tab manager
 

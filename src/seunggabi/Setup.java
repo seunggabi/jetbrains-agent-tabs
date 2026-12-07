@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit;
  * action only runs when the user clicks it; commands run in a visible terminal tab.
  */
 public final class Setup implements ProjectActivity {
+  /** Bump to show the getting-started notification again; not the plugin version. */
   static final String VERSION = "1.0.0";
   private static final String WELCOMED = "branch.tab.welcomed";
   private static final String REPO = "https://github.com/seunggabi/claude-dashboard";
@@ -126,7 +127,7 @@ public final class Setup implements ProjectActivity {
     if (welcomeShown || VERSION.equals(props.getValue(WELCOMED)) || p.isDisposed()) return;
     welcomeShown = true;
     props.setValue(WELCOMED, VERSION);
-    Notification n = new Notification("Agent Tabs", "Agent Tabs " + VERSION,
+    Notification n = new Notification("Agent Tabs", "Agent Tabs",
         Shortcuts.summary(Shortcuts.os(SystemInfo.isMac, SystemInfo.isWindows)) + ".<br>"
             + "Idle projects can hibernate and wake from the Project Tabs window.",
         NotificationType.INFORMATION);
