@@ -123,7 +123,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     if (s.tick % 60 == 59) Hibernate.minute(p, f.isActive(), Math.max(s.lastActive, s.opened));
     checkPr(p, s, b);
     s.tick++;
-    String suffix = b.isEmpty() || !AdvancedSettings.getBoolean("branch.title.enabled") ? "" : " — " + (s.unseen ? "● " : "") + st + " " + alias(b) + s.pr.suffix() + load(p);
+    String suffix = b.isEmpty() || !AdvancedSettings.getBoolean("branch.title.enabled") ? "" : " — " + (s.unseen ? "● " : "") + st + " " + alias(b) + (b.equals(s.prBranch) ? s.pr.suffix() : "") + load(p);
     String title = f.getTitle() == null ? "" : f.getTitle();
     String base = !s.applied.isEmpty() && title.endsWith(s.applied)
         ? title.substring(0, title.length() - s.applied.length()) : title;

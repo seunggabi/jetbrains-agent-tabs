@@ -53,4 +53,10 @@ class PullRequestsTest {
     assertEquals("✓", PullRequests.ci("{\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"},{\"status\":\"COMPLETED\",\"conclusion\":\"SKIPPED\"}"));
     assertEquals("", PullRequests.ci(""));
   }
+
+  @Test void actionRequiredAndStartupFailureAreFailures() {
+    assertEquals("✗", PullRequests.ci("{\"status\":\"COMPLETED\",\"conclusion\":\"ACTION_REQUIRED\"}"));
+    assertEquals("✗", PullRequests.ci("{\"status\":\"COMPLETED\",\"conclusion\":\"STARTUP_FAILURE\"}"));
+    assertEquals("✓", PullRequests.ci("{\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}"));
+  }
 }

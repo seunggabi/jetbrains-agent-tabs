@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -68,5 +69,34 @@ class ProjectTabsTest {
 
   @Test void windowsWithoutReleasePatternAreByName() {
     assertEquals(List.of("a", "b", "C", "d"), ProjectTabs.windowOrder(List.of("d", "C", "b", "a"), NAME, s -> false, true, true));
+  }
+
+  // #30: AppKit aborted the IDE when tabs were moved while windows were still joining the group or in full screen
+
+  @Test void sortWaitsOneTickAfterTheWindowsChange() {
+    ProjectTabs.settled(Set.of("reset"));
+    assertFalse(ProjectTabs.settled(Set.of("a", "b")), "a window just joined: skip this tick");
+    assertTrue(ProjectTabs.settled(Set.of("b", "a")), "same windows, any order: sort now");
+    assertFalse(ProjectTabs.settled(Set.of("a", "b", "c")), "another window joined: skip again");
+    assertFalse(ProjectTabs.settled(Set.of("a", "c")), "a window closed: skip again");
+    assertTrue(ProjectTabs.settled(Set.of("a", "c")));
+  }
+
+  @Test void fullScreenOrUnshownSelectedTabBlocksTheMove() {
+    long fullScreen = 1L << 14, titled = 1, resizable = 1 << 3;
+    assertTrue(ProjectTabs.canMove(titled | resizable, true));
+    assertFalse(ProjectTabs.canMove(titled | resizable | fullScreen, true));
+    assertFalse(ProjectTabs.canMove(fullScreen, true));
+    assertFalse(ProjectTabs.canMove(titled, false));
+  }
+
+  @Test void selectionIsRestoredOnlyWhenTheMovesChangedIt() {
+    // window IDs stand in as strings: ID is JNA-backed on some IDE versions and needs the native library
+    String nil = "nil";
+    assertFalse(ProjectTabs.reselect("a", new String("a"), nil), "still selected: no extra tab swap");
+    assertTrue(ProjectTabs.reselect("a", "b", nil));
+    assertTrue(ProjectTabs.reselect("a", nil, nil));
+    assertFalse(ProjectTabs.reselect(null, "b", nil));
+    assertFalse(ProjectTabs.reselect(nil, "b", nil));
   }
 }

@@ -36,6 +36,7 @@ public abstract class ProjectTabActions extends DumbAwareAction {
     Project p = e.getProject();
     if (p == null) return;
     List<ProjectTabs.Tab> tabs = ProjectTabs.tabs(p);
+    if (tabs.size() < 2) return; // the windows changed since update(): Next/Previous would divide by zero
     int cur = ProjectTabs.current(tabs, p);
     int i = target(cur, tabs.size());
     if (i >= 0 && i < tabs.size() && i != cur) ProjectTabs.focus(tabs.get(i).project());
@@ -82,12 +83,16 @@ public abstract class ProjectTabActions extends DumbAwareAction {
     @Override public void actionPerformed(AnActionEvent e) {
       Project p = e.getProject();
       if (p == null) return;
-      int i = pick(p);
-      if (i >= 0) ProjectTabs.focus(ProjectTabs.tabs(p).get(i).project());
+      List<ProjectTabs.Tab> tabs = ProjectTabs.tabs(p); // one read: a tab closing between two reads shifts the index
+      int i = pick(p, tabs);
+      if (i >= 0) ProjectTabs.focus(tabs.get(i).project());
     }
 
     private static int pick(Project p) {
-      List<ProjectTabs.Tab> tabs = ProjectTabs.tabs(p);
+      return pick(p, ProjectTabs.tabs(p));
+    }
+
+    private static int pick(Project p, List<ProjectTabs.Tab> tabs) {
       int cur = Math.max(0, ProjectTabs.current(tabs, p));
       for (int k = 1; k < tabs.size(); k++) {
         int i = (cur + k) % tabs.size();
