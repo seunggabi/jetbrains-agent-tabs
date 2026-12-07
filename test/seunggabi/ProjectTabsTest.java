@@ -105,6 +105,11 @@ class ProjectTabsTest {
     assertTrue(ProjectTabs.waitedTooLong(3000));
   }
 
+  @Test void automaticSortWaitsForQuietInput() {
+    assertFalse(ProjectTabs.quiet(1499), "a drag may still be in progress");
+    assertTrue(ProjectTabs.quiet(1500));
+  }
+
   @Test void fullScreenBitIsRead() {
     assertTrue(ProjectTabs.fullScreen(1L << 14 | 1));
     assertFalse(ProjectTabs.fullScreen(1 | 1 << 3));

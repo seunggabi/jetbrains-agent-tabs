@@ -59,7 +59,8 @@ final class ProjectTabs {
   /** One app-wide poller: the tab group is shared by all projects. */
   static synchronized void start() {
     if (timer != null) return;
-    timer = new Timer(1000, e -> { if (!busy) sortAll(); notifyIfIdle(); });
+    // the automatic sort waits until the mouse and keyboard are quiet: a tab drag in progress must not race the tab bar redraw
+    timer = new Timer(1000, e -> { if (!busy && quiet(IdeEventQueue.getInstance().getIdleTime())) sortAll(); notifyIfIdle(); });
     timer.start();
     java.util.concurrent.ScheduledFuture<?> states = com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
         .scheduleWithFixedDelay(ClaudeSessions::refreshStates, 0, 2, java.util.concurrent.TimeUnit.SECONDS);
@@ -167,7 +168,12 @@ final class ProjectTabs {
   private static Set<String> shownFor = Set.of();
   private static Notification note;
   private static boolean busy;
-  private static final long IDLE_MS = 3000, FULL_SCREEN_WAIT_MS = 3000, SETTLE_MS = 500, POLL_MS = 100;
+  private static final long IDLE_MS = 3000, FULL_SCREEN_WAIT_MS = 3000, SETTLE_MS = 500, POLL_MS = 100, QUIET_MS = 1500;
+
+  /** No input for QUIET_MS: any tab drag has been dropped and IntelliJ's own move has run. */
+  static boolean quiet(long idleMs) {
+    return idleMs >= QUIET_MS;
+  }
 
   static boolean fullScreen(long styleMask) {
     return (styleMask & NS_WINDOW_STYLE_MASK_FULL_SCREEN) != 0;
