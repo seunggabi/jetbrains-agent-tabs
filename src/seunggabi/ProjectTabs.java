@@ -30,6 +30,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.Component;
 import javax.swing.Timer;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -51,6 +52,7 @@ final class ProjectTabs {
   private static final long NS_WINDOW_STYLE_MASK_FULL_SCREEN = 1L << 14;
   private static final Logger LOG = Logger.getInstance(ProjectTabs.class);
   private static Timer timer;
+  private static boolean redrawBroken;
 
   private ProjectTabs() {}
 
@@ -308,7 +310,7 @@ final class ProjectTabs {
   }
 
   private static void sortAll(Runnable done, AtomicInteger open) {
-    if (!SystemInfo.isMac || !AdvancedSettings.getBoolean("branch.tab.sort")) return;
+    if (!SystemInfo.isMac || redrawBroken || !AdvancedSettings.getBoolean("branch.tab.sort")) return;
     List<Tab> all = openTabs();
     if (!settled(new HashSet<>(all.stream().map(Tab::window).toList()))) return;
     boolean now = force;
@@ -606,8 +608,25 @@ final class ProjectTabs {
         else Foundation.invoke(ids.get(i - 1), "addTabbedWindow:ordered:", ids.get(i), NS_WINDOW_ABOVE);
       }
       if (reselect(selected, Foundation.invoke(group, "selectedWindow"), ID.NIL)) Foundation.invoke(group, "setSelectedWindow:", selected);
-      // IntelliJ's own tab bar is redrawn only by its own add/remove/drag/merge; there is no public API to refresh it
-      ApplicationManager.getApplication().invokeLater(() -> pending.remove(key));
+      ApplicationManager.getApplication().invokeLater(() -> { pending.remove(key); redrawTabBars(); });
     } finally { done.run(); } });
+  }
+
+  /**
+   * IntelliJ draws its own tab bar from the native order only when tabs are added, removed, dragged or merged, so a
+   * programmatic move leaves it stale. There is no API for a redraw: call the handler's merge refresh reflectively.
+   * If that fails, stop sorting: a stale bar would make ⌘1…⌘9 jump to tabs other than the ones shown.
+   */
+  private static void redrawTabBars() {
+    try {
+      Method m = Class.forName("com.intellij.ui.mac.MacWinTabsHandlerV2").getDeclaredMethod("updateTabBarsAfterMerge");
+      m.setAccessible(true);
+      m.invoke(null);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      LOG.warn("Window tab bar redraw failed once", e.getCause()); // the method is there: a passing failure, keep sorting
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      redrawBroken = true;
+      LOG.warn("Cannot redraw the window tab bar; tab sorting is turned off for this session", e);
+    }
   }
 }
