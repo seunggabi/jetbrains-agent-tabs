@@ -389,8 +389,12 @@ final class ProjectTabs {
   }
 
   private static boolean isRelease(Project p, Pattern release) {
-    String b = BranchTitleInfoProvider.cachedBranch(p);
-    return !b.isEmpty() && release.matcher(b).find();
+    return isRelease(BranchTitleInfoProvider.cachedBranch(p), release);
+  }
+
+  /** A known branch matching the release regex; never with no regex (blank or invalid). */
+  static boolean isRelease(String branch, Pattern release) {
+    return release != null && !branch.isEmpty() && release.matcher(branch).find();
   }
 
   static Pattern releasePattern() {

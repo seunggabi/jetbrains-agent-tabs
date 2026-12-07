@@ -27,7 +27,7 @@ public final class AgentStarter implements ProjectActivity {
     // Never on its own in a project the user has not trusted: the agent would run its hooks and settings. Never in the
     // IDE's own welcome project (~/IdeaProjects/IdeaHome). Otherwise in a git repository, or in any folder that already
     // has a claude-dashboard session (reattach after a restart); tmux is asked last, so git projects never spawn it
-    if (AdvancedSettings.getBoolean("branch.tab.agent.autostart") && dashboard() != null
+    if (AdvancedSettings.getBoolean("branch.tab.agent.autostart") && Setup.dashboard() != null
         && com.intellij.ide.trustedProjects.TrustedProjects.isProjectTrusted(p)) {
       String base = p.getBasePath();
       boolean home = BranchTitleInfoProvider.home(p);
@@ -44,17 +44,13 @@ public final class AgentStarter implements ProjectActivity {
     return !home && (gitRepo || sessionExists);
   }
 
-  static String dashboard() {
-    return Setup.dashboard();
-  }
-
   /** "Start Agent" button: a new terminal tab in the project folder running the agent command. */
   static void start(Project p) {
     if (p.isDisposed() || p.getBasePath() == null) return;
     String base = p.getBasePath();
     // the transcript folder is listed off the EDT (it can hold thousands of files); the terminal opens back on it
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
-      String dash = dashboard();
+      String dash = Setup.dashboard();
       boolean resume = dash != null && AdvancedSettings.getBoolean("branch.tab.agent.continue") && ClaudeSessions.hasTranscript(base);
       ApplicationManager.getApplication().invokeLater(() -> {
         String cmd = dash != null ? command(dash, resume) : AdvancedSettings.getString("branch.tab.agent.command").trim();

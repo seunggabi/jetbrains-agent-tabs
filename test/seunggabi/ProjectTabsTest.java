@@ -34,6 +34,13 @@ class ProjectTabsTest {
     assertNull(ProjectTabs.releasePattern("(["));
   }
 
+  @Test void releaseNeedsAKnownBranchAndARegex() {
+    assertTrue(ProjectTabs.isRelease("release/1", RELEASE));
+    assertFalse(ProjectTabs.isRelease("feature/x", RELEASE));
+    assertFalse(ProjectTabs.isRelease("", ProjectTabs.releasePattern(".*")), "branch not read yet");
+    assertFalse(ProjectTabs.isRelease("release/1", null), "blank or invalid regex");
+  }
+
   @Test void releaseTabsGoLastSortedByNameCaseInsensitive() {
     assertEquals(List.of("a", "C", "f", "b", "d", "e"), ProjectTabs.order(List.of("d", "a", "e", "C", "b", "f"), NAME, REL, true));
   }

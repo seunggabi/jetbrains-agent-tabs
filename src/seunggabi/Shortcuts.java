@@ -17,11 +17,6 @@ final class Shortcuts {
     return mac ? Os.MAC : windows ? Os.WINDOWS : Os.LINUX;
   }
 
-  /** Modifiers of the tab keys: Cmd on macOS, Ctrl+Alt elsewhere. */
-  static int modifiers(Os os) {
-    return os == Os.MAC ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK | InputEvent.ALT_DOWN_MASK;
-  }
-
   /**
    * Tab (or window) to switch to for a key: 1…8 = n-th, 9 = last, [ / ] = previous / next (wrapping); -1 for any other
    * key or a tab that does not exist. `current` is -1 when the tab on screen is not known.
