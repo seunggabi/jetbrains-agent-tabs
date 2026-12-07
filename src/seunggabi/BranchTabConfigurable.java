@@ -129,6 +129,8 @@ public final class BranchTabConfigurable implements Configurable {
         throw new ConfigurationException("Invalid regex: " + e.getDescription(), getDisplayName());
       }
     }
+    String bad = BranchTitleInfoProvider.replacementError(texts.get("branch.title.regex").getText(), texts.get("branch.title.replacement").getText());
+    if (bad != null) throw new ConfigurationException("Invalid replacement: " + bad, getDisplayName());
     for (var e : ints.entrySet()) {
       try {
         if (Integer.parseInt(e.getValue().getText().trim()) < 1) throw new NumberFormatException();

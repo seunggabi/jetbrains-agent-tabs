@@ -262,6 +262,8 @@ final class ProjectTabs {
     if (!(ev instanceof KeyEvent k) || k.getID() != KeyEvent.KEY_PRESSED || k.isConsumed()) return false;
     if ((k.getModifiersEx() & (InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK | InputEvent.ALT_DOWN_MASK)) == 0) return false;
     if (!AdvancedSettings.getBoolean("branch.tab.shortcuts")) return false;
+    // a modal dialog (Settings, Commit…) has the keys: switching the project behind it would be a surprise
+    if (com.intellij.openapi.application.ModalityState.current() != com.intellij.openapi.application.ModalityState.nonModal()) return false;
     if (!SystemInfo.isMac) return keymap(k);
     if (terminal(k)) return true;
     if (ProjectManager.getInstance().getOpenProjects().length < 2) return false; // one window: Cmd+[ stays Back, Cmd+1 Project

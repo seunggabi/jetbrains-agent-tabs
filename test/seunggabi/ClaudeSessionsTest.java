@@ -125,4 +125,74 @@ class ClaudeSessionsTest {
     assertTrue(m.find());
     assertEquals("a \\\"b\\\" c\\\\", m.group(1));
   }
+
+  private static String usage(String id, int in, int out) {
+    return "{\"type\":\"assistant\",\"requestId\":\"" + id + "\",\"message\":{\"usage\":{\"input_tokens\":" + in
+        + ",\"output_tokens\":" + out + "}}}\n";
+  }
+
+  @Test void totalsOffsetStaysOnLineBoundariesAfterInvalidUtf8(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    byte[] bad = {'{', '"', 'x', '"', ':', '"', (byte) 0xC3, (byte) 0x28, (byte) 0xFF, '"', '}', '\n'}; // invalid UTF-8
+    Files.write(f, bad);
+    Files.writeString(f, usage("r1", 10, 1), java.nio.file.StandardOpenOption.APPEND);
+    ClaudeSessions.Totals t = ClaudeSessions.totals(f, new ClaudeSessions.Totals(), 1 << 20);
+    assertEquals(Files.size(f), t.offset, "offset is the byte length, not a re-encoded length");
+    Files.writeString(f, usage("r2", 20, 2), java.nio.file.StandardOpenOption.APPEND);
+    ClaudeSessions.totals(f, t, 1 << 20);
+    assertEquals(30, t.in);
+    assertEquals(3, t.out);
+  }
+
+  @Test void totalsDrainsABigBacklogOverSeveralReads(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < 100; i++) b.append(usage("r" + i, 1, 1));
+    Files.writeString(f, b);
+    ClaudeSessions.Totals t = new ClaudeSessions.Totals();
+    ClaudeSessions.totals(f, t, 1000);
+    assertTrue(t.in > 0 && t.in < 100, "one read takes at most the cap");
+    for (int i = 0; i < 100 && t.offset < Files.size(f); i++) ClaudeSessions.totals(f, t, 1000);
+    assertEquals(100, t.in);
+  }
+
+  @Test void totalsSkipsALineLongerThanOneRead(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    Files.writeString(f, usage("r1", 5, 1) + "{\"big\":\"" + "x".repeat(5000) + "\"}\n" + usage("r2", 7, 1));
+    ClaudeSessions.Totals t = new ClaudeSessions.Totals();
+    for (int i = 0; i < 50 && t.offset < Files.size(f); i++) ClaudeSessions.totals(f, t, 1000);
+    assertEquals(Files.size(f), t.offset, "the long line does not stall the offset");
+    assertEquals(12, t.in);
+  }
+
+  @Test void totalsKeepsAHalfWrittenLastLine(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    String line = usage("r1", 4, 1);
+    Files.writeString(f, line.substring(0, 20));
+    ClaudeSessions.Totals t = ClaudeSessions.totals(f, new ClaudeSessions.Totals(), 1 << 20);
+    assertEquals(0, t.offset);
+    Files.writeString(f, line.substring(20), java.nio.file.StandardOpenOption.APPEND);
+    ClaudeSessions.totals(f, t, 1 << 20);
+    assertEquals(4, t.in);
+  }
+
+  @Test void variantsResolveSymlinksAndRetryAMissingFolder(@TempDir Path dir) throws Exception {
+    Path real = Files.createDirectory(dir.resolve("real")), link = Files.createSymbolicLink(dir.resolve("link"), real);
+    assertTrue(ClaudeSessions.variants(link.toString()).contains(real.toRealPath().toString()));
+    Path later = dir.resolve("later");
+    assertEquals(java.util.Set.of(later.toString()), ClaudeSessions.variants(later.toString()));
+    Files.createDirectory(later);
+    assertTrue(ClaudeSessions.variants(later.toString()).contains(later.toRealPath().toString()), "a missing folder is not cached");
+  }
+
+  @Test void totalsStartOverCleanlyWhenARewriteFollowsALongLine(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    Files.writeString(f, "{\"big\":\"" + "x".repeat(5000) + "\"}\n");
+    ClaudeSessions.Totals t = new ClaudeSessions.Totals();
+    ClaudeSessions.totals(f, t, 1000);
+    assertTrue(t.skipping);
+    Files.writeString(f, usage("r1", 9, 1)); // rewritten, shorter than the offset
+    ClaudeSessions.totals(f, t, 1000);
+    assertEquals(9, t.in, "the first line of the new file is not dropped as the tail of the old long line");
+  }
 }
