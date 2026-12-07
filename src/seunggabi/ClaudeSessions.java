@@ -29,8 +29,8 @@ final class ClaudeSessions {
   static final class Totals {
     long offset, in, out;
     boolean skipping; // inside a line longer than one read: drop it up to its newline
-    boolean behind; // a backlog is still being drained: `last` is not the file's last turn yet
-    String last; // newest assistant line with real usage (model and context of the last turn)
+    boolean behind; // a backlog is still being drained: `turn` is not the file's last turn yet
+    Info turn = Info.NONE; // model and context of the newest assistant line with real usage, not the line (can be MBs)
     final Set<String> seen = new java.util.HashSet<>();
   }
 
@@ -252,21 +252,25 @@ final class ClaudeSessions {
         break;
       }
     }
-    String model = "";
-    long context = 0, in = 0, out = 0;
     Optional<Path> transcript = transcript(paths);
-    if (transcript.isPresent()) {
-      Totals t = totals(transcript.get());
+    if (transcript.isEmpty()) return new Info("", 0, pane, 0, 0);
+    Totals t = totals(transcript.get());
+    Info last;
+    long in, out;
+    synchronized (t) { // another project's reader may be rewinding it
+      last = t.behind ? null : t.turn;
       in = t.in;
       out = t.out;
-      String last = t.behind ? lastUsage(transcript.get()) : t.last;
-      if (last != null) {
-        Matcher m = MODEL.matcher(last);
-        if (m.find()) model = m.group(1);
-        context = num(INPUT, last) + num(CACHE_CREATE, last) + num(CACHE_READ, last);
-      }
     }
-    return new Info(model, context, pane, in, out);
+    if (last == null) last = turn(lastUsage(transcript.get()));
+    return new Info(last.model(), last.context(), pane, in, out);
+  }
+
+  /** Model and context of an assistant usage line; nothing for null. */
+  private static Info turn(String line) {
+    if (line == null) return Info.NONE;
+    Matcher m = MODEL.matcher(line);
+    return new Info(m.find() ? m.group(1) : "", num(INPUT, line) + num(CACHE_CREATE, line) + num(CACHE_READ, line), "", 0, 0);
   }
 
   // in = new input (input + cache writes); cache reads are re-sent context and would dwarf it
@@ -287,7 +291,7 @@ final class ClaudeSessions {
           t.offset = t.in = t.out = 0;
           t.seen.clear();
           t.skipping = false;
-          t.last = null;
+          t.turn = Info.NONE;
         }
         t.behind = len != t.offset; // early returns below leave it set: the tail read stands in
         if (!t.behind) return t;
@@ -311,7 +315,7 @@ final class ClaudeSessions {
         }
         for (String l : new String(buf, from, end - from, StandardCharsets.UTF_8).split("\n")) {
           if (!l.contains("\"type\":\"assistant\"") || !l.contains("\"usage\"")) continue;
-          if (!l.contains("\"model\":\"<synthetic>\"")) t.last = l;
+          if (!l.contains("\"model\":\"<synthetic>\"")) t.turn = turn(l);
           Matcher r = REQUEST.matcher(l);
           if (r.find() && !t.seen.add(r.group(1))) continue;
           t.in += num(INPUT, l) + num(CACHE_CREATE, l);
