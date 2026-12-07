@@ -100,6 +100,11 @@ class ProjectTabsTest {
     assertFalse(ProjectTabs.shouldNotify(a, none, 3000, true), "a resort is running");
   }
 
+  @Test void fullScreenChangeIsGivenUpAfterThreeSeconds() {
+    assertFalse(ProjectTabs.waitedTooLong(2999));
+    assertTrue(ProjectTabs.waitedTooLong(3000));
+  }
+
   @Test void fullScreenBitIsRead() {
     assertTrue(ProjectTabs.fullScreen(1L << 14 | 1));
     assertFalse(ProjectTabs.fullScreen(1 | 1 << 3));
