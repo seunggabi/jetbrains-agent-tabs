@@ -17,7 +17,7 @@ import java.util.Set;
 
 /**
  * Starts the project's Claude Code session in a terminal tab: `claude-dashboard new` (tmux, attaches to the project's
- * session if one is running) when claude-dashboard is installed, else the command set in settings. Loaded only with the
+ * session if one is running, else continues the folder's last conversation) when claude-dashboard is installed, else the command set in settings. Loaded only with the
  * terminal plugin (branch-title-terminal.xml).
  */
 public final class AgentStarter implements ProjectActivity {
@@ -52,10 +52,20 @@ public final class AgentStarter implements ProjectActivity {
   static void start(Project p) {
     if (p.isDisposed() || p.getBasePath() == null) return;
     String dash = dashboard();
-    String cmd = dash != null ? "'" + dash + "' new" : AdvancedSettings.getString("branch.tab.agent.command").trim();
+    String cmd = dash != null
+        ? command(dash, AdvancedSettings.getBoolean("branch.tab.agent.continue") && ClaudeSessions.hasTranscript(p.getBasePath()))
+        : AdvancedSettings.getString("branch.tab.agent.command").trim();
     if (dash == null) Setup.dashboardMissing(p);
     if (cmd.isEmpty()) return;
     run(p, p.getBasePath(), "Claude", cmd);
+  }
+
+  /**
+   * `claude-dashboard new`; with an earlier conversation in the folder, `--args "-c"` so a new session continues it
+   * (claude -c). An existing tmux session is attached to as before. Without a conversation -c would end at once.
+   */
+  static String command(String dash, boolean resume) {
+    return "'" + dash + "' new" + (resume ? " --args \"-c\"" : "");
   }
 
   /** A new terminal tab in dir running cmd. Callers outside this class catch NoClassDefFoundError (no terminal plugin). */

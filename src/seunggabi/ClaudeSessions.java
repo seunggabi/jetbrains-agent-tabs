@@ -380,6 +380,11 @@ final class ClaudeSessions {
     return s;
   }
 
+  /** True when Claude Code has an earlier conversation for the folder, so `claude -c` has something to continue. */
+  static boolean hasTranscript(String basePath) {
+    return basePath != null && transcript(variants(basePath)).isPresent();
+  }
+
   // Claude Code names the folder after the launch directory with every non-alphanumeric character turned into '-'
   private static Optional<Path> transcript(Set<String> paths) {
     Path root = Path.of(System.getProperty("user.home"), ".claude", "projects");
