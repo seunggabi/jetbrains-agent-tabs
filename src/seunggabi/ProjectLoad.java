@@ -43,7 +43,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * Tab manager (bottom tool window "Project Tabs", Cmd+0). All projects share one JVM heap, so there is no
@@ -72,18 +71,9 @@ final class ProjectLoad {
     return tw == null ? 0 : tw.getContentManager().getContentCount();
   }
 
-  private static Pattern releasePattern() {
-    try {
-      String re = AdvancedSettings.getString("branch.tab.release.regex");
-      return re.isBlank() ? null : Pattern.compile(re);
-    } catch (PatternSyntaxException e) {
-      return null;
-    }
-  }
-
   /** EDT: what the IDE knows; Claude info is merged in from the last background read. */
   static List<Row> rows(Project any, Map<Project, ClaudeSessions.Info> claude) {
-    Pattern release = releasePattern();
+    Pattern release = ProjectTabs.releasePattern();
     List<Row> out = new ArrayList<>();
     for (ProjectTabs.Tab t : ProjectTabs.tabs(any)) {
       Project p = t.project();
@@ -94,7 +84,7 @@ final class ProjectLoad {
       if (waiting > 0) st += " " + ClaudeSessions.duration((System.currentTimeMillis() - waiting) / 1000); // ❓ 3m
       if (DumbService.getInstance(p).isDumb()) st += " idx";
       out.add(new Row(p, b, st, BranchTitleInfoProvider.pr(p).label(), editors(p), terminals(p), BranchTitleInfoProvider.lastActive(p),
-          release != null && !b.isEmpty() && release.matcher(b).find(), claude.getOrDefault(p, ClaudeSessions.Info.NONE),
+          ProjectTabs.isRelease(b, release), claude.getOrDefault(p, ClaudeSessions.Info.NONE),
           p.getBasePath(), p.getName(), false));
     }
     // Hibernated (💤): closed windows whose folder is remembered; their tmux Claude session may still run

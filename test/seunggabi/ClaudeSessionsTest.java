@@ -144,6 +144,30 @@ class ClaudeSessionsTest {
     assertEquals(3, t.out);
   }
 
+  @Test void totalsKeepTheLastRealUsageLine(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    String synthetic = "{\"type\":\"assistant\",\"message\":{\"model\":\"<synthetic>\",\"usage\":{\"input_tokens\":0}}}\n";
+    Files.writeString(f, usage("r1", 3, 1) + synthetic);
+    ClaudeSessions.Totals t = ClaudeSessions.totals(f, new ClaudeSessions.Totals(), 1 << 20);
+    assertEquals(3, t.turn.context(), "a synthetic line is not the model's last turn");
+    assertFalse(t.behind);
+    Files.writeString(f, usage("r2", 5, 1), java.nio.file.StandardOpenOption.APPEND);
+    ClaudeSessions.totals(f, t, 1 << 20);
+    assertEquals(5, t.turn.context());
+  }
+
+  @Test void totalsAreBehindUntilABacklogIsDrained(@TempDir Path dir) throws Exception {
+    Path f = dir.resolve("t.jsonl");
+    StringBuilder b = new StringBuilder();
+    for (int i = 0; i < 100; i++) b.append(usage("r" + i, i, 1));
+    Files.writeString(f, b);
+    ClaudeSessions.Totals t = ClaudeSessions.totals(f, new ClaudeSessions.Totals(), 1000);
+    assertTrue(t.behind, "the last line read so far is not the file's last line yet");
+    for (int i = 0; i < 100 && t.behind; i++) ClaudeSessions.totals(f, t, 1000);
+    assertFalse(t.behind);
+    assertEquals(99, t.turn.context());
+  }
+
   @Test void totalsDrainsABigBacklogOverSeveralReads(@TempDir Path dir) throws Exception {
     Path f = dir.resolve("t.jsonl");
     StringBuilder b = new StringBuilder();

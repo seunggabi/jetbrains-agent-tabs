@@ -28,12 +28,10 @@ import javax.swing.Timer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Less memory for idle tabs. Hibernate closes a project window that has been idle (its tmux Claude session keeps
@@ -42,7 +40,7 @@ import java.util.regex.Pattern;
  */
 final class Hibernate {
   private static final String KEY = "branch.tab.hibernated";
-  private static final Map<String, String> lastStatus = new HashMap<>();
+  private static final Map<String, String> lastStatus = new java.util.concurrent.ConcurrentHashMap<>(); // EDT watcher and background project opening
   private static Timer timer;
 
   private Hibernate() {}
@@ -160,9 +158,7 @@ final class Hibernate {
     if (System.currentTimeMillis() - idleSince < minutes * 60_000L) return false;
     if (!"✓".equals(BranchTitleInfoProvider.status(p))) return false;
     if (AdvancedSettings.getBoolean("branch.tab.hibernate.release")) {
-      Pattern release = ProjectTabs.releasePattern();
-      String b = BranchTitleInfoProvider.cachedBranch(p);
-      if (release == null || b.isEmpty() || !release.matcher(b).find()) return false;
+      if (!ProjectTabs.isRelease(BranchTitleInfoProvider.cachedBranch(p), ProjectTabs.releasePattern())) return false;
     }
     return !unsaved(p);
   }

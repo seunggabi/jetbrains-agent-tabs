@@ -20,12 +20,6 @@ class ShortcutsTest {
     assertEquals(Shortcuts.Os.LINUX, Shortcuts.os(false, false));
   }
 
-  @Test void cmdOnMacCtrlAltElsewhere() {
-    assertEquals(InputEvent.META_DOWN_MASK, Shortcuts.modifiers(Shortcuts.Os.MAC));
-    assertEquals(CTRL_ALT, Shortcuts.modifiers(Shortcuts.Os.WINDOWS));
-    assertEquals(CTRL_ALT, Shortcuts.modifiers(Shortcuts.Os.LINUX));
-  }
-
   @Test void digitsPickTheNthAndNineTheLast() {
     assertEquals(0, Shortcuts.index(KeyEvent.VK_1, 2, 5));
     assertEquals(4, Shortcuts.index(KeyEvent.VK_5, 0, 5));

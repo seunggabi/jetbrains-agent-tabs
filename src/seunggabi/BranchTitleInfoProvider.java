@@ -33,7 +33,6 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     boolean unseen;
     long lastActive;
     final long opened = System.currentTimeMillis(); // idle time counts from here until the frame is first active
-    long context; // Claude context of the last turn, read every 30 s
     boolean compactHinted;
     int tick;
     long unseenSince; // when ● was set (ms), so the oldest unseen tab can be found
@@ -176,7 +175,6 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     if (k <= 0 || p.getBasePath() == null) return;
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
       long ctx = ClaudeSessions.info(p.getBasePath(), List.of()).context();
-      s.context = ctx;
       if (ctx < k * 1000L) { s.compactHinted = false; return; }
       if (s.compactHinted || !"✓".equals(st) || !AdvancedSettings.getBoolean("branch.tab.notify")) return;
       s.compactHinted = true;
@@ -190,7 +188,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
    * main/master or release branches, and not in an untrusted project (gh runs git, which reads the repository config).
    */
   private static void checkPr(Project p, State s, String b) {
-    if (!AdvancedSettings.getBoolean("branch.tab.pr") || b.isEmpty() || detached(b) || b.equals("main") || b.equals("master") || isRelease(b)) {
+    if (!AdvancedSettings.getBoolean("branch.tab.pr") || b.isEmpty() || detached(b) || b.equals("main") || b.equals("master") || ProjectTabs.isRelease(b, ProjectTabs.releasePattern())) {
       s.pr = PullRequests.Pr.NONE;
       s.prBranch = b;
       return;
@@ -209,16 +207,6 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
         s.prReading = false;
       }
     });
-  }
-
-  private static boolean isRelease(String b) {
-    java.util.regex.Pattern re = ProjectTabs.releasePattern();
-    return re != null && re.matcher(b).find();
-  }
-
-  static long context(Project p) {
-    State s = p.getUserData(STATE);
-    return s == null ? 0 : s.context;
   }
 
   // A background project's agent finished (✓) or stopped for input (❓): mark the tab and, if enabled, raise a macOS notification that opens it
@@ -329,10 +317,6 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
   }
 
   // Read HEAD directly to avoid a git4idea dependency. In a worktree `.git` is a `gitdir: …` file
-  static String branch(Project p) {
-    return branch(p.getBasePath());
-  }
-
   static String branch(String basePath) {
     try {
       Path git = Path.of(basePath, ".git");
