@@ -345,15 +345,18 @@ final class ProjectTabs {
     return o == current || o.isDisposed() || BranchTitleInfoProvider.home(o);
   }
 
-  /** Cmd+T shows the terminal, or hides it when it already has focus (instead of Update Project). */
+  /**
+   * Cmd+T shows the terminal (instead of Update Project). With the terminal already focused the key is left alone, so
+   * it stays the terminal's own New Tab; Shift+Esc hides it.
+   */
   private static boolean terminal(KeyEvent k) {
     if (k.getKeyCode() != KeyEvent.VK_T) return false;
     int mods = k.getModifiersEx() & (InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK | InputEvent.ALT_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK);
     if (mods != InputEvent.META_DOWN_MASK) return false;
-    Project p = activeProject();
-    if (terminalWindow(p) == null) return false;
+    ToolWindow tw = terminalWindow(activeProject());
+    if (tw == null || tw.isActive()) return false;
     k.consume();
-    toggleTerminal(p);
+    tw.activate(null);
     return true;
   }
 

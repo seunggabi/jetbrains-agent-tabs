@@ -117,7 +117,7 @@ public abstract class ProjectTabActions extends DumbAwareAction {
     }
   }
 
-  /** Shows the terminal, or hides it when it already has focus; Cmd+T on macOS (ProjectTabs.terminal). */
+  /** Shows the terminal, or hides it when it already has focus. macOS Cmd+T only shows it (ProjectTabs.terminal). */
   public static final class Terminal extends DumbAwareAction {
     @Override public ActionUpdateThread getActionUpdateThread() {
       return ActionUpdateThread.EDT;
