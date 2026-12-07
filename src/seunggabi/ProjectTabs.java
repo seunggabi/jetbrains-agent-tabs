@@ -277,7 +277,7 @@ final class ProjectTabs {
       ApplicationManager.getApplication().invokeLater(() -> {
         // on exit every tab shown in full screen leaves after the selected one, one by one: wait for all of them
         boolean leaving = !on && openTabs().stream().anyMatch(t -> ideFullScreen(t.frame()));
-        if (ok && !on) LOG.info("Full screen exit at " + (System.currentTimeMillis() - since) + " ms: " + (leaving ? "other tabs still leaving" : "done"));
+        if (ok && !on && !leaving) LOG.info("Full screen exit done at " + (System.currentTimeMillis() - since) + " ms");
         if (ok && !leaving) later(SETTLE_MS, () -> {
           try { then.run(); } catch (RuntimeException ex) { LOG.warn("Full screen follow-up failed", ex); busy = false; }
         });
