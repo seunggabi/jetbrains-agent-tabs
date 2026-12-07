@@ -1,6 +1,9 @@
 package seunggabi;
 
 import com.intellij.ide.IdeEventQueue;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationType;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.application.ApplicationManager;
@@ -13,6 +16,7 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
+import com.intellij.openapi.wm.ex.IdeFrameEx;
 import com.intellij.openapi.wm.WindowManager;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
@@ -33,6 +37,8 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -55,7 +61,7 @@ final class ProjectTabs {
   /** One app-wide poller: the tab group is shared by all projects. */
   static synchronized void start() {
     if (timer != null) return;
-    timer = new Timer(1000, e -> sortAll());
+    timer = new Timer(1000, e -> { if (!busy) sortAll(); notifyIfIdle(); });
     timer.start();
     java.util.concurrent.ScheduledFuture<?> states = com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
         .scheduleWithFixedDelay(ClaudeSessions::refreshStates, 0, 2, java.util.concurrent.TimeUnit.SECONDS);
@@ -65,6 +71,7 @@ final class ProjectTabs {
       synchronized (ProjectTabs.class) {
         timer.stop();
         timer = null;
+        if (note != null) note.expire();
         states.cancel(false);
       }
     });
@@ -157,13 +164,160 @@ final class ProjectTabs {
     return saved != null && !nil.equals(saved) && !saved.equals(now);
   }
 
-  /** Re-sort button / action: sort now even if nothing changed since the last sort. */
+  /** Groups whose sort is blocked by full screen (EDT only); a change of this set is what the user is told about. */
+  private static final Set<String> pending = new HashSet<>();
+  private static Set<String> shownFor = Set.of();
+  private static Notification note;
+  private static boolean busy;
+  private static final long IDLE_MS = 3000, FULL_SCREEN_WAIT_MS = 3000, SETTLE_MS = 500;
+
+  static boolean fullScreen(long styleMask) {
+    return (styleMask & NS_WINDOW_STYLE_MASK_FULL_SCREEN) != 0;
+  }
+
+  /** Tell the user once per distinct blocked state, and only while they are not typing or moving the mouse. */
+  static boolean shouldNotify(Set<String> pending, Set<String> shownFor, long idleMs, boolean busy) {
+    return !busy && !pending.isEmpty() && !pending.equals(shownFor) && idleMs >= IDLE_MS;
+  }
+
+  private static void notifyIfIdle() {
+    if (pending.isEmpty() && note != null) { // sorted meanwhile (or by hand)
+      note.expire();
+      note = null;
+      shownFor = Set.of();
+    }
+    if (!shouldNotify(pending, shownFor, IdeEventQueue.getInstance().getIdleTime(), busy)) return;
+    if (note != null) note.expire();
+    shownFor = new HashSet<>(pending);
+    note = new Notification("Agent Tabs", "Tab order needs a re-sort",
+        "Release-branch tabs are out of order, but the windows are in full screen.", NotificationType.INFORMATION);
+    note.addAction(NotificationAction.createSimpleExpiring("지금 정렬", () -> { if (!pending.isEmpty()) resort(); }));
+    note.notify(null);
+  }
+
+  /**
+   * Re-sort button / action / notification: sort now even if nothing changed since the last sort. In full screen the
+   * window is taken out of it first, the tabs are sorted, then it goes back (the only place that touches full screen).
+   */
   static void resort() {
+    if (busy) return;
+    if (!SystemInfo.isMac) { force = true; sortAll(); return; }
+    busy = true;
+    Set<ID> live = new HashSet<>();
+    for (Tab t : openTabs()) if (t.window() != null) live.add(t.window());
+    // AppKit thread: the selected window of every tab group that is in full screen (one toggle moves the whole group)
+    List<ID> fs = new ArrayList<>();
+    Foundation.executeOnMainThread(true, false, () -> {
+      try {
+        Set<ID> groups = new HashSet<>();
+        for (ID w : live) {
+          ID group = Foundation.invoke(w, "tabGroup");
+          if (group == null || ID.NIL.equals(group) || !groups.add(group)) continue;
+          ID sel = Foundation.invoke(group, "selectedWindow");
+          if (live.contains(sel) && fullScreen(Foundation.invoke(sel, "styleMask").longValue())) fs.add(sel);
+        }
+      } catch (RuntimeException e) {
+        LOG.warn("Reading full screen state failed", e);
+        fs.clear();
+        ApplicationManager.getApplication().invokeLater(() -> busy = false);
+        return;
+      }
+      ApplicationManager.getApplication().invokeLater(() -> exitFullScreen(fs));
+    });
+  }
+
+  /** IdeFrameEx.toggleFullScreen's Job completes on AppKit's "did exit/enter full screen", i.e. when the animation is over. */
+  private static List<Project> toggle(List<ID> windows, boolean on, List<kotlinx.coroutines.Job> jobs) {
+    List<Project> projects = new ArrayList<>();
+    for (Tab t : openTabs()) {
+      if (t.window() == null || !windows.contains(t.window())) continue;
+      if (WindowManager.getInstance().getIdeFrame(t.project()) instanceof IdeFrameEx f) {
+        projects.add(t.project());
+        jobs.add(f.toggleFullScreen(on));
+      }
+    }
+    return projects;
+  }
+
+  /** Runs `then` on the EDT once every job completed normally; on failure or after the limit it gives up and frees `busy`. */
+  private static void whenDone(List<kotlinx.coroutines.Job> jobs, String what, Runnable then) {
+    AtomicInteger left = new AtomicInteger(jobs.size());
+    AtomicBoolean over = new AtomicBoolean(); // one outcome only: finished, failed or timed out
+    Timer limit = new Timer((int) FULL_SCREEN_WAIT_MS, e -> {
+      if (over.compareAndSet(false, true)) {
+        LOG.info("Full screen " + what + " did not complete in " + FULL_SCREEN_WAIT_MS + " ms: nothing more is done");
+        busy = false;
+      }
+    });
+    limit.setRepeats(false);
+    limit.start();
+    Runnable ok = () -> ApplicationManager.getApplication().invokeLater(() -> {
+      limit.stop();
+      if (ApplicationManager.getApplication().isDisposed()) { busy = false; return; }
+      Timer settle = new Timer((int) SETTLE_MS, e -> {
+        try { then.run(); } catch (RuntimeException ex) { LOG.warn("Full screen follow-up failed", ex); busy = false; }
+      });
+      settle.setRepeats(false);
+      settle.start();
+    });
+    if (jobs.isEmpty()) { over.set(true); limit.stop(); ok.run(); return; }
+    for (kotlinx.coroutines.Job j : jobs) {
+      j.invokeOnCompletion(err -> {
+        if (err != null) {
+          if (over.compareAndSet(false, true)) {
+            LOG.info("Full screen " + what + " failed: " + err);
+            ApplicationManager.getApplication().invokeLater(() -> { limit.stop(); busy = false; });
+          }
+        } else if (left.decrementAndGet() == 0 && over.compareAndSet(false, true)) ok.run();
+        return kotlin.Unit.INSTANCE;
+      });
+    }
+  }
+
+  private static void exitFullScreen(List<ID> fs) {
+    try {
+      List<kotlinx.coroutines.Job> jobs = new ArrayList<>();
+      List<Project> out = toggle(fs, false, jobs);
+      whenDone(jobs, "exit", () -> finish(out));
+    } catch (RuntimeException e) {
+      LOG.warn("Leaving full screen failed", e);
+      busy = false;
+    }
+  }
+
+  /** The animation is over: sort, and once the moves have finished put the windows back into full screen. */
+  private static void finish(List<Project> out) {
     force = true;
-    sortAll();
+    sortAll(() -> ApplicationManager.getApplication().invokeLater(() -> {
+      try {
+        List<kotlinx.coroutines.Job> jobs = new ArrayList<>();
+        for (Project p : out) {
+          if (!p.isDisposed() && WindowManager.getInstance().getIdeFrame(p) instanceof IdeFrameEx f) jobs.add(f.toggleFullScreen(true));
+        }
+        whenDone(jobs, "re-entry", () -> busy = false);
+      } catch (RuntimeException e) {
+        LOG.warn("Returning to full screen failed", e);
+        busy = false;
+      }
+    }));
   }
 
   static void sortAll() {
+    sortAll(null);
+  }
+
+  /** `after` runs once every move started by this call has finished (on the AppKit thread, or at once when nothing moved). */
+  private static void sortAll(Runnable after) {
+    AtomicInteger open = new AtomicInteger(1);
+    Runnable done = () -> { if (open.decrementAndGet() == 0 && after != null) after.run(); };
+    try {
+      sortAll(done, open);
+    } finally {
+      done.run();
+    }
+  }
+
+  private static void sortAll(Runnable done, AtomicInteger open) {
     if (!SystemInfo.isMac || redrawBroken || !AdvancedSettings.getBoolean("branch.tab.sort")) return;
     List<Tab> all = openTabs();
     if (!settled(new HashSet<>(all.stream().map(Tab::window).toList()))) return;
@@ -187,11 +341,15 @@ final class ProjectTabs {
       keys.add(key);
       if (!now && settled.contains(key)) continue;
       List<Tab> desired = order(current, name, rel, AdvancedSettings.getBoolean("branch.tab.sort.by.name"));
-      if (!desired.equals(current)) {
+      if (desired.equals(current)) {
+        pending.remove(key);
+      } else {
         LOG.debug("reorder " + names(current) + " -> " + names(desired));
-        reorder(t.window(), desired);
+        open.incrementAndGet();
+        reorder(t.window(), desired, key, done);
       }
     }
+    pending.retainAll(keys);
     settled = keys;
   }
 
@@ -420,24 +578,28 @@ final class ProjectTabs {
   }
 
   // addTabbedWindow:ordered: moves a window that is already in the group; the selected tab is restored after
-  private static void reorder(ID anyWindow, List<Tab> desired) {
+  private static void reorder(ID anyWindow, List<Tab> desired, String key, Runnable done) {
     List<ID> ids = new ArrayList<>();
     for (Tab t : desired) ids.add(t.window());
-    Foundation.executeOnMainThread(true, false, () -> {
+    Foundation.executeOnMainThread(true, false, () -> { try {
       ID group = Foundation.invoke(anyWindow, "tabGroup");
       if (group == null || ID.NIL.equals(group)) return;
       ID selected = Foundation.invoke(group, "selectedWindow");
       ID windows = Foundation.invoke(group, "windows");
       int n = Foundation.invoke(windows, "count").intValue();
       Set<ID> live = new HashSet<>();
+      boolean fs = false;
       for (int i = 0; i < n; i++) {
         ID w = Foundation.invoke(windows, "objectAtIndex:", (long) i);
         live.add(w);
         // background tabs are ordered out (isVisible is NO), so only the selected one must be on screen
         boolean shown = !w.equals(selected) || Foundation.invoke(w, "isVisible").intValue() != 0;
-        if (!canMove(Foundation.invoke(w, "styleMask").longValue(), shown)) {
+        long mask = Foundation.invoke(w, "styleMask").longValue();
+        fs |= fullScreen(mask);
+        if (!canMove(mask, shown)) {
           LOG.debug("reorder skipped: full screen or not shown yet");
-          ApplicationManager.getApplication().invokeLater(() -> force = true); // sort again once it can, not only on the next tab change
+          boolean full = fs || fullScreen(mask); // only full screen is worth telling the user about
+          ApplicationManager.getApplication().invokeLater(() -> { force = true; if (full) pending.add(key); }); // sort again once it can, not only on the next tab change
           return;
         }
       }
@@ -454,8 +616,8 @@ final class ProjectTabs {
         else Foundation.invoke(ids.get(i - 1), "addTabbedWindow:ordered:", ids.get(i), NS_WINDOW_ABOVE);
       }
       if (reselect(selected, Foundation.invoke(group, "selectedWindow"), ID.NIL)) Foundation.invoke(group, "setSelectedWindow:", selected);
-      ApplicationManager.getApplication().invokeLater(ProjectTabs::redrawTabBars);
-    });
+      ApplicationManager.getApplication().invokeLater(() -> { pending.remove(key); redrawTabBars(); });
+    } finally { done.run(); } });
   }
 
   /**
