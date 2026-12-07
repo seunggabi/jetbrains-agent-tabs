@@ -60,7 +60,7 @@ For many projects open as tabs (macOS) or windows (Windows / Linux), each runnin
 - **Sorting**: tabs on a release branch (`^release([/-].*)?$`) move to the back; each group is sorted by name. A tab you drag by hand stays put until tabs open/close or a branch changes between release and not; **Re-sort** sorts now.
 - **● + notification** when a background tab goes ⏳ → ✓ (finished) or → ❓ (waiting for your input; needs the `Notification` hook below).
 - **/compact suggestion**: one notification when an idle agent's context passes 150k (Settings → Advanced Settings → Branch Title; 0 = off); the panel marks it ⚠.
-- **Shortcuts** (macOS; taken before the terminal; with a single project window only Cmd+T is taken, the others keep their IntelliJ meaning. Windows / Linux: Ctrl+Alt instead of Cmd and Ctrl+Alt+` for the terminal, see [Platform support](#platform-support)):
+- **Shortcuts** (macOS; taken before the terminal; with a single project window only Cmd+T is taken, the others keep their IntelliJ meaning; Cmd+T is left alone while the terminal has focus. Windows / Linux: Ctrl+Alt instead of Cmd and Ctrl+Alt+` for the terminal, see [Platform support](#platform-support)):
 
 | Key | Action |
 |---|---|
@@ -69,7 +69,7 @@ For many projects open as tabs (macOS) or windows (Windows / Linux), each runnin
 | Cmd+[ / Cmd+] | previous / next tab |
 | Cmd+' | tab waiting longest for input (❓); if none, the oldest unseen ● |
 | Cmd+0 | Project Tabs panel |
-| Cmd+T | show / hide terminal |
+| Cmd+T | show and focus the terminal; inside the terminal it stays the terminal's New Tab (hide with Shift+Esc) |
 
 - **Project Tabs panel** (bottom): branch, terminal status (❓ with how long it has waited, e.g. `❓ 3m`), PR number and CI (`#123 ✓` / `⏳` / `✗`, via `gh pr view` every 60 s in trusted projects, not on main/master/release; also ` #123✓` in the title; Settings → `branch.tab.pr`), Claude model, context size, in/out tokens (restart from 0 after `/clear`), editors/terminals, last seen. Buttons (Start Agent, `/compact`, Copy Handoff and Close Editors act on the current project when no row is selected): Go, Re-sort, Start Agent, `/compact` (tmux pane), Copy Handoff (a prompt with branch, recent prompts, git status/diff/log to continue the work elsewhere), Close Editors, Select Release. The header shows the IDE heap and, from the Claude Code statusLine cache of the HUD (`~/.claude/hud/cache/stdin.*.json`), the plan limits: `5h 34% (resets 2h10m) · 7d 53% (resets 3d4h)`.
 - **Agent autostart**: if [`claude-dashboard`](https://github.com/seunggabi/claude-dashboard) is installed (see Setup below), opening a project that is a git repository, or a folder that already has a claude-dashboard tmux session (so it reattaches after an IDE restart), runs `claude-dashboard new` in a terminal tab. Other folders without git and the IDE's own `~/IdeaProjects/IdeaHome` welcome project are skipped; Start Agent still works there.
