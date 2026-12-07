@@ -27,6 +27,11 @@ class AgentStarterTest {
     assertFalse(AgentStarter.autostart(true, true, false));
   }
 
+  @Test void continuesLastConversationOnlyWhenThereIsOne() {
+    assertEquals("'/opt/homebrew/bin/claude-dashboard' new --args \"-c\"", AgentStarter.command("/opt/homebrew/bin/claude-dashboard", true));
+    assertEquals("'/opt/homebrew/bin/claude-dashboard' new", AgentStarter.command("/opt/homebrew/bin/claude-dashboard", false));
+  }
+
   static final String LIST = """
       cd--private-tmp-claude-501-s-681315066423-scratchpad-ii-test\t/private/tmp/claude-501/s/681315066423/scratchpad/ii-test
       cd-seunggabi\t/Users/seunggabi
