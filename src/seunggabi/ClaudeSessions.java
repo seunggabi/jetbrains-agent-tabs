@@ -49,10 +49,27 @@ final class ClaudeSessions {
   private ClaudeSessions() {}
 
   /** tmux panes as {id, current path, command}; empty when tmux is not running or not installed. */
+  private static volatile List<String[]> panesCache;
+  private static volatile long panesAt;
+
+  /**
+   * Every open project's Project Tabs panel asks every 3 s and they all want the same list: one tmux spawn serves them
+   * for 2.5 s instead of one per window (a fork from a multi-GB IDE is not free).
+   */
   static List<String[]> panes() {
+    List<String[]> c = panesCache;
+    long now = System.nanoTime();
+    if (c != null && now - panesAt < 2_500_000_000L) return c;
+    List<String[]> out = java.util.Collections.unmodifiableList(readPanes());
+    panesCache = out;
+    panesAt = now;
+    return out;
+  }
+
+  private static List<String[]> readPanes() {
     List<String[]> out = new ArrayList<>();
     String tmux = tmux();
-    if (tmux == null) return out;
+    if (tmux == null || !serverMayRun(System.getenv("TMUX_TMPDIR"))) return out;
     String text = Procs.output(new ProcessBuilder(tmux, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
         .redirectErrorStream(true), 3);
     if (text == null) return out;
@@ -73,6 +90,7 @@ final class ClaudeSessions {
   static void refreshStates() {
     String tmux = tmux();
     if (tmux == null) return;
+    if (!serverMayRun(System.getenv("TMUX_TMPDIR"))) { states = java.util.Map.of(); return; } // no spawn every 2 s without tmux
     // a throw out of a scheduleWithFixedDelay task cancels every later run, and the marks would stop updating for good
     try {
       String text = Procs.output(new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true), 3);
@@ -372,6 +390,24 @@ final class ClaudeSessions {
   }
 
   // An IDE started from Finder has no Homebrew PATH. None on Windows: tmux runs only inside WSL there
+  /**
+   * False only when no tmux server can be running: tmux makes $TMUX_TMPDIR (or /tmp)/tmux-&lt;uid&gt; for any server, any
+   * socket name. The folder outlives a stopped server, so true still means "ask tmux".
+   */
+  static boolean serverMayRun(String tmuxTmpDir) {
+    try {
+      Object uid = Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid");
+      return serverMayRun(tmuxTmpDir, uid);
+    } catch (Exception e) {
+      return true; // unknown: ask tmux as before
+    }
+  }
+
+  static boolean serverMayRun(String tmuxTmpDir, Object uid) {
+    String base = tmuxTmpDir == null || tmuxTmpDir.isBlank() ? "/tmp" : tmuxTmpDir;
+    return Files.isDirectory(Path.of(base, "tmux-" + uid));
+  }
+
   private static String tmux() {
     if (com.intellij.openapi.util.SystemInfo.isWindows) return null;
     return Setup.executable(new String[]{"/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux", Setup.LINUXBREW + "/tmux"});
