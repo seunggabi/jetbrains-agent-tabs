@@ -90,6 +90,23 @@ class ProjectTabsTest {
     assertFalse(ProjectTabs.canMove(titled, false));
   }
 
+  @Test void notifiesOncePerBlockedStateAndOnlyWhenIdle() {
+    java.util.Set<String> a = java.util.Set.of("g1"), ab = java.util.Set.of("g1", "g2"), none = java.util.Set.of();
+    assertTrue(ProjectTabs.shouldNotify(a, none, 3000, false));
+    assertFalse(ProjectTabs.shouldNotify(a, none, 2999, false), "typing");
+    assertFalse(ProjectTabs.shouldNotify(a, a, 60000, false), "same state: keep the old notification");
+    assertTrue(ProjectTabs.shouldNotify(ab, a, 3000, false), "a new resort is needed");
+    assertFalse(ProjectTabs.shouldNotify(none, a, 3000, false), "nothing to sort");
+    assertFalse(ProjectTabs.shouldNotify(a, none, 3000, true), "a resort is running");
+  }
+
+  @Test void fullScreenExitIsGivenUpAfterThreeSeconds() {
+    assertFalse(ProjectTabs.waitedTooLong(2999));
+    assertTrue(ProjectTabs.waitedTooLong(3000));
+    assertTrue(ProjectTabs.fullScreen(1L << 14 | 1));
+    assertFalse(ProjectTabs.fullScreen(1 | 1 << 3));
+  }
+
   @Test void selectionIsRestoredOnlyWhenTheMovesChangedIt() {
     // window IDs stand in as strings: ID is JNA-backed on some IDE versions and needs the native library
     String nil = "nil";
