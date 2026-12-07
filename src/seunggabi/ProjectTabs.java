@@ -153,8 +153,8 @@ final class ProjectTabs {
   }
 
   /** Re-select the saved tab only if the moves changed the selection: an extra tab swap is what aborted AppKit (#30). */
-  static boolean reselect(ID saved, ID now) {
-    return saved != null && !ID.NIL.equals(saved) && !saved.equals(now);
+  static <T> boolean reselect(T saved, T now, T nil) {
+    return saved != null && !nil.equals(saved) && !saved.equals(now);
   }
 
   /** Re-sort button / action: sort now even if nothing changed since the last sort. */
@@ -451,7 +451,7 @@ final class ProjectTabs {
         if (i == 0) Foundation.invoke(Foundation.invoke(arr, "objectAtIndex:", 0L), "addTabbedWindow:ordered:", ids.get(0), NS_WINDOW_BELOW);
         else Foundation.invoke(ids.get(i - 1), "addTabbedWindow:ordered:", ids.get(i), NS_WINDOW_ABOVE);
       }
-      if (reselect(selected, Foundation.invoke(group, "selectedWindow"))) Foundation.invoke(group, "setSelectedWindow:", selected);
+      if (reselect(selected, Foundation.invoke(group, "selectedWindow"), ID.NIL)) Foundation.invoke(group, "setSelectedWindow:", selected);
       ApplicationManager.getApplication().invokeLater(ProjectTabs::redrawTabBars);
     });
   }

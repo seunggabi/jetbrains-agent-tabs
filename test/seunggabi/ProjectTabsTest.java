@@ -2,8 +2,6 @@ package seunggabi;
 
 import org.junit.jupiter.api.Test;
 
-import com.intellij.ui.mac.foundation.ID;
-
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -93,11 +91,12 @@ class ProjectTabsTest {
   }
 
   @Test void selectionIsRestoredOnlyWhenTheMovesChangedIt() {
-    ID a = new ID(1), b = new ID(2);
-    assertFalse(ProjectTabs.reselect(a, new ID(1)), "still selected: no extra tab swap");
-    assertTrue(ProjectTabs.reselect(a, b));
-    assertTrue(ProjectTabs.reselect(a, ID.NIL));
-    assertFalse(ProjectTabs.reselect(null, b));
-    assertFalse(ProjectTabs.reselect(ID.NIL, b));
+    // window IDs stand in as strings: ID is JNA-backed on some IDE versions and needs the native library
+    String nil = "nil";
+    assertFalse(ProjectTabs.reselect("a", new String("a"), nil), "still selected: no extra tab swap");
+    assertTrue(ProjectTabs.reselect("a", "b", nil));
+    assertTrue(ProjectTabs.reselect("a", nil, nil));
+    assertFalse(ProjectTabs.reselect(null, "b", nil));
+    assertFalse(ProjectTabs.reselect(nil, "b", nil));
   }
 }

@@ -32,8 +32,9 @@ class ProcsTest {
 
   @Test void orphanHoldingThePipeAfterTheChildExitedDoesNotBlock() {
     long t = System.nanoTime();
-    assertNull(Procs.output(new ProcessBuilder("sh", "-c", "sleep 30 & exit 0"), 1));
-    assertTrue(System.nanoTime() - t < 10_000_000_000L, "the child exited at once, but its background job keeps stdout open");
+    // macOS: the job keeps stdout open and the read times out (null); Linux sh detaches it ("") — neither may block
+    Procs.output(new ProcessBuilder("sh", "-c", "sleep 30 & exit 0"), 1);
+    assertTrue(System.nanoTime() - t < 10_000_000_000L, "the child exited at once, but its background job may keep stdout open");
   }
 
   @Test void largeOutputIsReadWhole() {
