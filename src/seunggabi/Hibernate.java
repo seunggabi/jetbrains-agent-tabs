@@ -131,6 +131,9 @@ final class Hibernate {
     return f != null && f.isActive();
   }
 
+  /** Closes queued but not run yet (EDT only): two idle projects on the same tick must not both close the last windows. */
+  private static int closing;
+
   private static int open() {
     int n = 0;
     for (Project o : ProjectManager.getInstance().getOpenProjects()) if (!o.isDisposed()) n++;
@@ -141,7 +144,9 @@ final class Hibernate {
   static boolean hibernate(Project p) {
     if (p.isDisposed() || p.getBasePath() == null || BranchTitleInfoProvider.home(p) || unsaved(p)) return false;
     String path = p.getBasePath();
+    closing++;
     ApplicationManager.getApplication().invokeLater(() -> {
+      closing--;
       if (!p.isDisposed() && ProjectManager.getInstance().closeAndDispose(p)) add(path);
     });
     return true;
@@ -149,7 +154,7 @@ final class Hibernate {
 
   /** Idle long enough, agent idle (✓), nothing unsaved, not the window in use, not the last window. */
   static boolean qualifies(Project p, boolean frameActive, long idleSince) {
-    if (p.isDisposed() || frameActive || open() < 2 || BranchTitleInfoProvider.home(p)) return false;
+    if (p.isDisposed() || frameActive || open() - closing < 2 || BranchTitleInfoProvider.home(p)) return false;
     long minutes = Math.max(1, AdvancedSettings.getInt("branch.tab.hibernate.minutes"));
     if (System.currentTimeMillis() - idleSince < minutes * 60_000L) return false;
     if (!"✓".equals(BranchTitleInfoProvider.status(p))) return false;

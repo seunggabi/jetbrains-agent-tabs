@@ -17,10 +17,8 @@ import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
 
 /**
  * One-click setup: notifications that install claude-dashboard, run its hook setup, and introduce the shortcuts. Each
@@ -165,15 +163,7 @@ public final class Setup implements ProjectActivity {
     String[] cmd = new String[args.length + 1];
     cmd[0] = "/usr/bin/defaults";
     System.arraycopy(args, 0, cmd, 1, args.length);
-    try {
-      Process pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-      String out = new String(pr.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-      return pr.waitFor(5, TimeUnit.SECONDS) && pr.exitValue() == 0 ? out : "";
-    } catch (IOException e) {
-      return "";
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      return "";
-    }
+    String out = Procs.output(new ProcessBuilder(cmd).redirectErrorStream(true), 5);
+    return out == null ? "" : out.trim();
   }
 }

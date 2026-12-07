@@ -45,6 +45,7 @@ final class ProjectTabs {
   record Tab(Project project, JFrame frame, ID window) {}
 
   private static final long NS_WINDOW_ABOVE = 1, NS_WINDOW_BELOW = -1; // NSWindowOrderingMode is an NSInteger
+  private static final long NS_WINDOW_STYLE_MASK_FULL_SCREEN = 1L << 14;
   private static final Logger LOG = Logger.getInstance(ProjectTabs.class);
   private static Timer timer;
   private static boolean redrawBroken;
@@ -136,6 +137,25 @@ final class ProjectTabs {
   /** Groups already sorted for their current set of tabs and release states; a hand-dragged order is kept until one changes. */
   private static Set<String> settled = new HashSet<>();
   private static boolean force;
+  /** Windows seen on the last tick: moving tabs while a window is still joining the group can abort AppKit (#30). */
+  private static Set<?> lastWindows = Set.of();
+
+  /** True when the same windows were open on the last tick too; a change is remembered and waits for the next tick. */
+  static boolean settled(Set<?> windows) {
+    if (windows.equals(lastWindows)) return true;
+    lastWindows = windows;
+    return false;
+  }
+
+  /** A group can be reordered only when no window is in (or entering) full screen and the selected tab is shown (#30). */
+  static boolean canMove(long styleMask, boolean visible) {
+    return visible && (styleMask & NS_WINDOW_STYLE_MASK_FULL_SCREEN) == 0;
+  }
+
+  /** Re-select the saved tab only if the moves changed the selection: an extra tab swap is what aborted AppKit (#30). */
+  static boolean reselect(ID saved, ID now) {
+    return saved != null && !ID.NIL.equals(saved) && !saved.equals(now);
+  }
 
   /** Re-sort button / action: sort now even if nothing changed since the last sort. */
   static void resort() {
@@ -145,12 +165,13 @@ final class ProjectTabs {
 
   static void sortAll() {
     if (!SystemInfo.isMac || redrawBroken || !AdvancedSettings.getBoolean("branch.tab.sort")) return;
+    List<Tab> all = openTabs();
+    if (!settled(new HashSet<>(all.stream().map(Tab::window).toList()))) return;
     boolean now = force;
     force = false;
     Set<String> keys = new HashSet<>();
     Pattern release = releasePattern();
     if (release == null) return;
-    List<Tab> all = openTabs();
     Set<Tab> seen = new HashSet<>();
     for (Tab t : all) {
       if (seen.contains(t)) continue;
@@ -229,7 +250,7 @@ final class ProjectTabs {
       ID group = Foundation.invoke(tabs.get(0).window(), "tabGroup");
       if (group != null && !ID.NIL.equals(group)) {
         ID sel = Foundation.invoke(group, "selectedWindow");
-        for (int i = 0; i < tabs.size(); i++) if (tabs.get(i).window().equals(sel)) return i;
+        for (int i = 0; i < tabs.size(); i++) if (sel.equals(tabs.get(i).window())) return i;
       }
     }
     for (int i = 0; i < tabs.size(); i++) if (tabs.get(i).project() == fallback) return i;
@@ -250,7 +271,8 @@ final class ProjectTabs {
       if (!id.startsWith("BranchTab.")) continue;
       AnAction a = ActionManager.getInstance().getAction(id);
       if (a == null) continue;
-      ActionManager.getInstance().tryToExecute(a, k, k.getComponent(), "BranchTabKeys", true);
+      // a disabled action (nothing unseen, nothing to re-sort) leaves the key to the IDE and the terminal
+      if (ActionManager.getInstance().tryToExecute(a, k, k.getComponent(), "BranchTabKeys", true).isRejected()) continue;
       k.consume();
       return true;
     }
@@ -403,6 +425,25 @@ final class ProjectTabs {
       ID group = Foundation.invoke(anyWindow, "tabGroup");
       if (group == null || ID.NIL.equals(group)) return;
       ID selected = Foundation.invoke(group, "selectedWindow");
+      ID windows = Foundation.invoke(group, "windows");
+      int n = Foundation.invoke(windows, "count").intValue();
+      Set<ID> live = new HashSet<>();
+      for (int i = 0; i < n; i++) {
+        ID w = Foundation.invoke(windows, "objectAtIndex:", (long) i);
+        live.add(w);
+        // background tabs are ordered out (isVisible is NO), so only the selected one must be on screen
+        boolean shown = !w.equals(selected) || Foundation.invoke(w, "isVisible").intValue() != 0;
+        if (!canMove(Foundation.invoke(w, "styleMask").longValue(), shown)) {
+          LOG.debug("reorder skipped: full screen or not shown yet");
+          ApplicationManager.getApplication().invokeLater(() -> force = true); // sort again once it can, not only on the next tab change
+          return;
+        }
+      }
+      // a window read on the EDT left the group meanwhile: its ID could be a closed window
+      if (!live.containsAll(ids)) {
+        LOG.debug("reorder skipped: the tab group changed");
+        return;
+      }
       for (int i = 0; i < ids.size(); i++) {
         ID arr = Foundation.invoke(group, "windows");
         if (Foundation.invoke(arr, "count").intValue() != ids.size()) return; // a tab opened or closed meanwhile
@@ -410,7 +451,7 @@ final class ProjectTabs {
         if (i == 0) Foundation.invoke(Foundation.invoke(arr, "objectAtIndex:", 0L), "addTabbedWindow:ordered:", ids.get(0), NS_WINDOW_BELOW);
         else Foundation.invoke(ids.get(i - 1), "addTabbedWindow:ordered:", ids.get(i), NS_WINDOW_ABOVE);
       }
-      if (selected != null && !ID.NIL.equals(selected)) Foundation.invoke(group, "setSelectedWindow:", selected);
+      if (reselect(selected, Foundation.invoke(group, "selectedWindow"))) Foundation.invoke(group, "setSelectedWindow:", selected);
       ApplicationManager.getApplication().invokeLater(ProjectTabs::redrawTabBars);
     });
   }
@@ -425,6 +466,8 @@ final class ProjectTabs {
       Method m = Class.forName("com.intellij.ui.mac.MacWinTabsHandlerV2").getDeclaredMethod("updateTabBarsAfterMerge");
       m.setAccessible(true);
       m.invoke(null);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      LOG.warn("Window tab bar redraw failed once", e.getCause()); // the method is there: a passing failure, keep sorting
     } catch (ReflectiveOperationException | RuntimeException e) {
       redrawBroken = true;
       LOG.warn("Cannot redraw the window tab bar; tab sorting is turned off for this session", e);

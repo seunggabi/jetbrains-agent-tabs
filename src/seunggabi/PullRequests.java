@@ -1,10 +1,7 @@
 package seunggabi;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,6 +27,8 @@ final class PullRequests {
   private static final Pattern ITEM = Pattern.compile("\\{([^{}]*)}");
   private static final Pattern CONCLUSION = Pattern.compile("\"conclusion\"\\s*:\\s*\"([A-Z_]*)\"");
   private static final Pattern STATUS = Pattern.compile("\"status\"\\s*:\\s*\"([A-Z_]*)\"");
+  private static final java.util.Set<String> FAILED = java.util.Set.of(
+      "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE");
 
   private PullRequests() {}
 
@@ -46,17 +45,9 @@ final class PullRequests {
       pb.environment().put("GH_PROMPT_DISABLED", "1");
       pb.environment().put("GH_NO_UPDATE_NOTIFIER", "1");
       pb.redirectError(ProcessBuilder.Redirect.DISCARD);
-      Process p = pb.start();
-      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (!p.waitFor(20, TimeUnit.SECONDS)) {
-        p.destroyForcibly();
-        return Pr.NONE;
-      }
-      return p.exitValue() == 0 ? parse(out) : Pr.NONE;
-    } catch (IOException e) {
-      return Pr.NONE;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      String out = Procs.output(pb, 20);
+      return out == null ? Pr.NONE : parse(out);
+    } catch (RuntimeException e) {
       return Pr.NONE;
     }
   }
@@ -93,7 +84,7 @@ final class PullRequests {
       any = true;
       String c = find(CONCLUSION, it), st = find(STATE, it), status = find(STATUS, it);
       String result = !c.isEmpty() ? c : st;
-      if (result.equals("FAILURE") || result.equals("ERROR") || result.equals("CANCELLED") || result.equals("TIMED_OUT")) return "✗";
+      if (FAILED.contains(result)) return "✗";
       if (result.equals("PENDING") || result.equals("EXPECTED")
           || (!status.isEmpty() && !status.equals("COMPLETED")) || result.isEmpty()) pending = true;
     }

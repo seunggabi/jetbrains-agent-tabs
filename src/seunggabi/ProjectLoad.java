@@ -266,16 +266,20 @@ final class ProjectLoad {
       Map<Project, String> paths = new HashMap<>();
       for (Row r : rows) if (r.project() != null) paths.put(r.project(), r.project().getBasePath());
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
-        List<String[]> panes = ClaudeSessions.panes();
-        Map<Project, ClaudeSessions.Info> next = new HashMap<>();
-        paths.forEach((p, path) -> next.put(p, ClaudeSessions.info(path, panes)));
-        String nextLimits = ClaudeSessions.rateLimits();
-        ApplicationManager.getApplication().invokeLater(() -> {
-          reading = false;
-          claude = next;
-          limits = nextLimits;
-          if (!project.isDisposed()) show(rows(project, claude));
-        });
+        // `reading` must be cleared even when a read throws, or the panel never refreshes again
+        try {
+          List<String[]> panes = ClaudeSessions.panes();
+          Map<Project, ClaudeSessions.Info> next = new HashMap<>();
+          paths.forEach((p, path) -> next.put(p, ClaudeSessions.info(path, panes)));
+          String nextLimits = ClaudeSessions.rateLimits();
+          ApplicationManager.getApplication().invokeLater(() -> {
+            claude = next;
+            limits = nextLimits;
+            if (!project.isDisposed()) show(rows(project, claude));
+          });
+        } finally {
+          ApplicationManager.getApplication().invokeLater(() -> reading = false);
+        }
       });
     }
 
@@ -349,19 +353,12 @@ final class ProjectLoad {
 
     private static String git(String dir, String... args) {
       // The repository's own config must not run anything: no fsmonitor, hooks, external diff or textconv
-      List<String> cmd = new ArrayList<>(List.of(gitExe(), "-C", dir, "-c", "core.fsmonitor=false",
+      // --no-optional-locks: `git status` must not take index.lock and fail the user's own commit or rebase
+      List<String> cmd = new ArrayList<>(List.of(gitExe(), "--no-optional-locks", "-C", dir, "-c", "core.fsmonitor=false",
           "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "log.showSignature=false"));
       cmd.addAll(List.of(args));
-      try {
-        Process pr = new ProcessBuilder(cmd).start();
-        String out = new String(pr.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        return pr.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && pr.exitValue() == 0 ? out : "";
-      } catch (java.io.IOException e) {
-        return "";
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return "";
-      }
+      String out = Procs.output(new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD), 5);
+      return out == null ? "" : out;
     }
 
     private void selectRelease() {

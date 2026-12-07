@@ -110,4 +110,19 @@ class ClaudeSessionsTest {
     assertEquals("opus-4-8", ClaudeSessions.shortModel("claude-opus-4-8"));
     assertEquals("gpt-5", ClaudeSessions.shortModel("gpt-5"));
   }
+
+  // A long prompt overflowed the stack: the old pattern recursed once per character
+  @Test void longUserPromptDoesNotOverflowTheStack() {
+    String text = "x\\\"y".repeat(50_000); // x\"y: plain text with an escaped quote, 200k chars
+    String line = "{\"message\":{\"role\":\"user\",\"content\":\"" + text + "\"},\"isMeta\":false}";
+    java.util.regex.Matcher m = ClaudeSessions.USER_TEXT.matcher(line);
+    assertTrue(m.find());
+    assertEquals(text, m.group(1));
+  }
+
+  @Test void userPromptStopsAtTheClosingQuote() {
+    java.util.regex.Matcher m = ClaudeSessions.USER_TEXT.matcher("\"message\":{\"role\":\"user\",\"content\":\"a \\\"b\\\" c\\\\\"}");
+    assertTrue(m.find());
+    assertEquals("a \\\"b\\\" c\\\\", m.group(1));
+  }
 }

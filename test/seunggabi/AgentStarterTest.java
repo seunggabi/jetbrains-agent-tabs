@@ -59,4 +59,8 @@ class AgentStarterTest {
     String list = "cd-x\t" + real.toRealPath() + "\n";
     assertTrue(ClaudeSessions.hasSession(list, ClaudeSessions.variants(link.toString())));
   }
+
+  @Test void quoteInDashboardPathStaysOneShellWord() {
+    assertEquals("'/Users/o'\\''brien/bin/claude-dashboard' new", AgentStarter.command("/Users/o'brien/bin/claude-dashboard", false));
+  }
 }

@@ -65,7 +65,7 @@ public final class AgentStarter implements ProjectActivity {
    * (claude -c). An existing tmux session is attached to as before. Without a conversation -c would end at once.
    */
   static String command(String dash, boolean resume) {
-    return "'" + dash + "' new" + (resume ? " --args \"-c\"" : "");
+    return "'" + dash.replace("'", "'\\''") + "' new" + (resume ? " --args \"-c\"" : "");
   }
 
   /** A new terminal tab in dir running cmd. Callers outside this class catch NoClassDefFoundError (no terminal plugin). */

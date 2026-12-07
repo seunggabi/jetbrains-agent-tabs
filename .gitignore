@@ -4,3 +4,5 @@ dist/
 *.iml
 .DS_Store
 .junit/
+.claude/logs/
+.omc/

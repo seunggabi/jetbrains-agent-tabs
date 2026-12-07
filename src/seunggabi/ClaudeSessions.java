@@ -35,7 +35,8 @@ final class ClaudeSessions {
   private static final java.util.Map<Path, Totals> TOTALS = new java.util.concurrent.ConcurrentHashMap<>();
   private static final Pattern OUTPUT = Pattern.compile("\"output_tokens\":(\\d+)");
   private static final Pattern REQUEST = Pattern.compile("\"requestId\":\"([^\"]+)\"");
-  private static final Pattern USER_TEXT = Pattern.compile("\"message\":\\{\"role\":\"user\",\"content\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+  // unrolled and possessive: an alternation inside * recurses once per character and overflows the stack on a long prompt
+  static final Pattern USER_TEXT = Pattern.compile("\"message\":\\{\"role\":\"user\",\"content\":\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
 
   private static final Pattern MODEL = Pattern.compile("\"model\":\"([^\"]+)\"");
   private static final Pattern INPUT = Pattern.compile("\"input_tokens\":(\\d+)");
@@ -51,19 +52,12 @@ final class ClaudeSessions {
     List<String[]> out = new ArrayList<>();
     String tmux = tmux();
     if (tmux == null) return out;
-    try {
-      Process p = new ProcessBuilder(tmux, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
-          .redirectErrorStream(true).start();
-      String text = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (!p.waitFor(3, TimeUnit.SECONDS) || p.exitValue() != 0) return out;
-      for (String line : text.split("\n")) {
-        String[] f = line.split("\t", 3);
-        if (f.length == 3) out.add(f);
-      }
-    } catch (IOException e) {
-      return out;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+    String text = Procs.output(new ProcessBuilder(tmux, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
+        .redirectErrorStream(true), 3);
+    if (text == null) return out;
+    for (String line : text.split("\n")) {
+      String[] f = line.split("\t", 3);
+      if (f.length == 3) out.add(f);
     }
     return out;
   }
@@ -78,15 +72,12 @@ final class ClaudeSessions {
   static void refreshStates() {
     String tmux = tmux();
     if (tmux == null) return;
+    // a throw out of a scheduleWithFixedDelay task cancels every later run, and the marks would stop updating for good
     try {
-      Process p = new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true).start();
-      String text = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (!p.waitFor(3, TimeUnit.SECONDS) || p.exitValue() != 0) { states = java.util.Map.of(); return; }
-      states = parseSessions(text);
-    } catch (IOException e) {
+      String text = Procs.output(new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true), 3);
+      states = text == null ? java.util.Map.of() : parseSessions(text);
+    } catch (RuntimeException e) {
       states = java.util.Map.of();
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
     }
   }
 
@@ -153,15 +144,11 @@ final class ClaudeSessions {
   static boolean sessionExists(String basePath) {
     String tmux = tmux();
     if (tmux == null || basePath == null) return false;
+    String text = Procs.output(new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_name}\t#{session_path}").redirectErrorStream(true), 3);
+    if (text == null) return false;
     try {
-      Process p = new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_name}\t#{session_path}").redirectErrorStream(true).start();
-      String text = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (!p.waitFor(3, TimeUnit.SECONDS) || p.exitValue() != 0) return false;
       return hasSession(text, variants(basePath));
-    } catch (IOException e) {
-      return false;
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+    } catch (RuntimeException e) {
       return false;
     }
   }
