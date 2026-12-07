@@ -11,7 +11,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -30,6 +29,8 @@ final class ClaudeSessions {
   static final class Totals {
     long offset, in, out;
     boolean skipping; // inside a line longer than one read: drop it up to its newline
+    boolean behind; // a backlog is still being drained: `last` is not the file's last turn yet
+    String last; // newest assistant line with real usage (model and context of the last turn)
     final Set<String> seen = new java.util.HashSet<>();
   }
 
@@ -258,7 +259,7 @@ final class ClaudeSessions {
       Totals t = totals(transcript.get());
       in = t.in;
       out = t.out;
-      String last = lastUsage(transcript.get());
+      String last = t.behind ? lastUsage(transcript.get()) : t.last;
       if (last != null) {
         Matcher m = MODEL.matcher(last);
         if (m.find()) model = m.group(1);
@@ -286,8 +287,10 @@ final class ClaudeSessions {
           t.offset = t.in = t.out = 0;
           t.seen.clear();
           t.skipping = false;
+          t.last = null;
         }
-        if (len == t.offset) return t;
+        t.behind = len != t.offset; // early returns below leave it set: the tail read stands in
+        if (!t.behind) return t;
         byte[] buf = new byte[(int) Math.min(len - t.offset, cap)];
         raf.seek(t.offset);
         raf.readFully(buf);
@@ -308,12 +311,14 @@ final class ClaudeSessions {
         }
         for (String l : new String(buf, from, end - from, StandardCharsets.UTF_8).split("\n")) {
           if (!l.contains("\"type\":\"assistant\"") || !l.contains("\"usage\"")) continue;
+          if (!l.contains("\"model\":\"<synthetic>\"")) t.last = l;
           Matcher r = REQUEST.matcher(l);
           if (r.find() && !t.seen.add(r.group(1))) continue;
           t.in += num(INPUT, l) + num(CACHE_CREATE, l);
           t.out += num(OUTPUT, l);
         }
         t.offset += end + 1;
+        t.behind = t.offset < len;
       } catch (IOException ignored) {
         // retry next round
       }
@@ -367,18 +372,14 @@ final class ClaudeSessions {
   static boolean compact(String pane) {
     String tmux = tmux();
     if (tmux == null || pane.isEmpty()) return false;
+    if (Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "-l", "/compact"), 3) == null) return false;
     try {
-      Process a = new ProcessBuilder(tmux, "send-keys", "-t", pane, "-l", "/compact").start();
-      if (!a.waitFor(3, TimeUnit.SECONDS) || a.exitValue() != 0) return false;
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
-      Process b = new ProcessBuilder(tmux, "send-keys", "-t", pane, "Enter").start();
-      return b.waitFor(3, TimeUnit.SECONDS) && b.exitValue() == 0;
-    } catch (IOException e) {
-      return false;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;
     }
+    return Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "Enter"), 3) != null;
   }
 
   static String shortModel(String m) {
@@ -456,7 +457,7 @@ final class ClaudeSessions {
     return Optional.empty();
   }
 
-  // Last assistant line with real usage; reads only the tail of the file
+  // Last assistant line with real usage from the tail of the file: only while `totals` is still draining a backlog
   private static String lastUsage(Path f) {
     try (RandomAccessFile raf = new RandomAccessFile(f.toFile(), "r")) {
       long len = raf.length(), from = Math.max(0, len - TAIL);
