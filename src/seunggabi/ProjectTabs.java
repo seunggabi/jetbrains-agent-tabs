@@ -60,7 +60,12 @@ final class ProjectTabs {
   static synchronized void start() {
     if (timer != null) return;
     // the automatic sort waits until the mouse and keyboard are quiet: a tab drag in progress must not race the tab bar redraw
-    timer = new Timer(1000, e -> { if (!busy && quiet(IdeEventQueue.getInstance().getIdleTime())) sortAll(); notifyIfIdle(); });
+    timer = new Timer(1000, e -> {
+      long now = System.currentTimeMillis();
+      if (mouseDown()) lastPress = now;
+      if (!busy && quiet(Math.min(IdeEventQueue.getInstance().getIdleTime(), now - lastPress))) sortAll();
+      notifyIfIdle();
+    });
     timer.start();
     java.util.concurrent.ScheduledFuture<?> states = com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
         .scheduleWithFixedDelay(ClaudeSessions::refreshStates, 0, 2, java.util.concurrent.TimeUnit.SECONDS);
@@ -173,6 +178,13 @@ final class ProjectTabs {
   /** No input for QUIET_MS: any tab drag has been dropped and IntelliJ's own move has run. */
   static boolean quiet(long idleMs) {
     return idleMs >= QUIET_MS;
+  }
+
+  private static long lastPress;
+
+  /** AppKit tracks a native tab drag itself, so IntelliJ sees no input and its idle time keeps growing while the tab is held. */
+  private static boolean mouseDown() {
+    return SystemInfo.isMac && Foundation.invoke("NSEvent", "pressedMouseButtons").longValue() != 0;
   }
 
   static boolean fullScreen(long styleMask) {
@@ -597,6 +609,12 @@ final class ProjectTabs {
     Foundation.executeOnMainThread(true, false, () -> { try {
       ID group = Foundation.invoke(anyWindow, "tabGroup");
       if (group == null || ID.NIL.equals(group)) return;
+      // moving a tab while the user drags one aborts AppKit in NSTabBar insertTabBarViewItem:atIndex:
+      if (mouseDown()) {
+        LOG.debug("reorder skipped: a mouse button is down");
+        ApplicationManager.getApplication().invokeLater(() -> force = true);
+        return;
+      }
       ID selected = Foundation.invoke(group, "selectedWindow");
       ID windows = Foundation.invoke(group, "windows");
       int n = Foundation.invoke(windows, "count").intValue();
