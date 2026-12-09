@@ -186,6 +186,7 @@ final class ProjectLoad {
       buttons.add(button("/compact", this::compact));
       buttons.add(button("Copy Handoff", this::copyHandoff));
       buttons.add(button("Close Editors", this::closeEditors));
+      buttons.add(button("Close Terminals", this::closeTerminals));
       buttons.add(button("Select Release", this::selectRelease));
       buttons.add(button("Hibernate", this::hibernate));
       buttons.add(button("Wake", this::wake));
@@ -196,7 +197,7 @@ final class ProjectLoad {
       JPanel p = new JPanel(new BorderLayout(0, 4));
       p.add(top, BorderLayout.NORTH);
       p.add(new JScrollPane(table), BorderLayout.CENTER);
-      JLabel hint = new JLabel("Double-click: open tab or wake 💤 · Close Editors and Hibernate keep terminals' tmux sessions and agents running");
+      JLabel hint = new JLabel("Double-click: open tab or wake 💤 · Close Editors and Hibernate keep terminals' tmux sessions and agents running · Close Terminals closes only idle shells");
       hint.setEnabled(false);
       p.add(hint, BorderLayout.SOUTH);
       root = p;
@@ -363,6 +364,15 @@ final class ProjectLoad {
         for (VirtualFile f : fem.getOpenFiles()) fem.closeFile(f);
       }
       refresh();
+    }
+
+    // Idle shells only, one kept; tabs running a command (agent, tmux attach, server) stay
+    private void closeTerminals() {
+      try {
+        for (Project p : targets()) Terminals.closeIdle(p, n -> refresh());
+      } catch (NoClassDefFoundError e) {
+        Messages.showInfoMessage(project, "The Terminal plugin is disabled.", "Close Terminals");
+      }
     }
 
     // Types /compact into each selected project's tmux pane, after a confirmation naming them

@@ -66,6 +66,7 @@ public final class BranchTabConfigurable implements Configurable {
     memory.setAlignmentX(Component.LEFT_ALIGNMENT);
     root.add(memory);
     root.add(flag("branch.tab.autoclose", "Close editors of tabs left alone (keeps unsaved and pinned files, terminals and agents)"));
+    root.add(flag("branch.tab.autoclose.terminals", "Close idle terminals of tabs left alone (keeps one, and every tab running a command: agent, tmux, server)"));
     root.add(number("branch.tab.autoclose.minutes", "After (minutes)"));
     root.add(flag("branch.tab.hibernate", "Hibernate idle projects: close the window, keep its tmux Claude session, wake from Project Tabs (💤)"));
     root.add(indent(flag("branch.tab.hibernate.release", "Only projects on a release branch")));
