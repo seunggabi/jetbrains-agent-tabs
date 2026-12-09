@@ -60,7 +60,7 @@ For many projects open as tabs (macOS) or windows (Windows / Linux), each runnin
 
 - **Sorting**: tabs on a release branch (`^release([/-].*)?$`) move to the back; each group is sorted by name. A tab you drag by hand stays put until tabs open/close or a branch changes between release and not; **Re-sort** sorts now.
 - **● + notification** when a background tab goes ⏳ → ✓ (finished) or → ❓ (waiting for your input; needs the `Notification` hook below).
-- **/compact suggestion**: one notification when an idle agent's context passes 150k (Settings → Advanced Settings → Branch Title; 0 = off); the panel marks it ⚠.
+- **/compact suggestion**: one notification when an idle agent's context passes 150k (Settings → Tools → Agent Tabs; 0 = off); the panel marks it ⚠.
 - **Shortcuts** (macOS; taken before the terminal; with a single project window only Cmd+T is taken, the others keep their IntelliJ meaning; Cmd+T is left alone while the terminal has focus. Windows / Linux: Ctrl+Alt instead of Cmd and Ctrl+Alt+` for the terminal, see [Platform support](#platform-support)):
 
 | Key | Action |
