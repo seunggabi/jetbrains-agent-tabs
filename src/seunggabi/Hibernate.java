@@ -166,6 +166,13 @@ final class Hibernate {
   /** Once a minute per project (from its title poller, EDT). */
   static void minute(Project p, boolean frameActive, long idleSince) {
     if (AdvancedSettings.getBoolean("branch.tab.autoclose")) autoClose(p, frameActive, idleSince);
+    if (AdvancedSettings.getBoolean("branch.tab.autoclose.terminals") && leftAlone(p, frameActive, idleSince)) {
+      try {
+        Terminals.closeIdle(p, n -> {});
+      } catch (NoClassDefFoundError e) {
+        // no terminal plugin: no terminals to close
+      }
+    }
     if (AdvancedSettings.getBoolean("branch.tab.hibernate") && qualifies(p, frameActive, idleSince)) hibernate(p);
   }
 
@@ -174,15 +181,19 @@ final class Hibernate {
    * files with unsaved changes and pinned tabs. Terminals and agents are untouched.
    */
   static void autoClose(Project p, boolean frameActive, long idleSince) {
-    if (p.isDisposed() || frameActive) return;
-    long minutes = Math.max(1, AdvancedSettings.getInt("branch.tab.autoclose.minutes"));
-    if (System.currentTimeMillis() - idleSince < minutes * 60_000L) return;
+    if (!leftAlone(p, frameActive, idleSince)) return;
     FileEditorManager fem = FileEditorManager.getInstance(p);
     VirtualFile[] files = fem.getOpenFiles();
     if (files.length == 0) return;
     FileDocumentManager fdm = FileDocumentManager.getInstance();
     Set<VirtualFile> pinned = pinned(p);
     for (VirtualFile f : files) if (!fdm.isFileModified(f) && !pinned.contains(f)) fem.closeFile(f);
+  }
+
+  /** Not the active window and not active for branch.tab.autoclose.minutes (editors and terminals share it). */
+  private static boolean leftAlone(Project p, boolean frameActive, long idleSince) {
+    long minutes = Math.max(1, AdvancedSettings.getInt("branch.tab.autoclose.minutes"));
+    return !p.isDisposed() && !frameActive && System.currentTimeMillis() - idleSince >= minutes * 60_000L;
   }
 
   private static Set<VirtualFile> pinned(Project p) {

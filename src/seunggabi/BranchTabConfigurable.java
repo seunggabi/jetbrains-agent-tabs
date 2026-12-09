@@ -57,6 +57,7 @@ public final class BranchTabConfigurable implements Configurable {
     root.add(text("branch.tab.agent.command", "Start Agent without claude-dashboard", "e.g. claude"));
     root.add(flag("branch.tab.pr", "PR number and CI (#123 ✓ / ⏳ / ✗) per tab via gh, every 60 s (trusted projects only)"));
     root.add(flag("branch.tab.notify", "● and system notification when a background terminal goes ⏳ → ✓"));
+    root.add(number("branch.tab.compact.threshold", "Suggest /compact when an idle agent's context passes (k tokens, 0 = off)"));
     if (SystemInfo.isMac) { // no window tabs elsewhere
       tabs.setAlignmentX(Component.LEFT_ALIGNMENT);
       root.add(tabs);
@@ -66,6 +67,7 @@ public final class BranchTabConfigurable implements Configurable {
     memory.setAlignmentX(Component.LEFT_ALIGNMENT);
     root.add(memory);
     root.add(flag("branch.tab.autoclose", "Close editors of tabs left alone (keeps unsaved and pinned files, terminals and agents)"));
+    root.add(flag("branch.tab.autoclose.terminals", "Close idle terminals of tabs left alone (keeps one, and every tab running a command: agent, tmux, server)"));
     root.add(number("branch.tab.autoclose.minutes", "After (minutes)"));
     root.add(flag("branch.tab.hibernate", "Hibernate idle projects: close the window, keep its tmux Claude session, wake from Project Tabs (💤)"));
     root.add(indent(flag("branch.tab.hibernate.release", "Only projects on a release branch")));
@@ -133,9 +135,10 @@ public final class BranchTabConfigurable implements Configurable {
     if (bad != null) throw new ConfigurationException("Invalid replacement: " + bad, getDisplayName());
     for (var e : ints.entrySet()) {
       try {
-        if (Integer.parseInt(e.getValue().getText().trim()) < 1) throw new NumberFormatException();
+        if (Integer.parseInt(e.getValue().getText().trim()) < min(e.getKey())) throw new NumberFormatException();
       } catch (NumberFormatException x) {
-        throw new ConfigurationException("Minutes must be a whole number of 1 or more", getDisplayName());
+        throw new ConfigurationException(min(e.getKey()) == 0 ? "The /compact threshold must be a whole number of 0 or more"
+            : "Minutes must be a whole number of 1 or more", getDisplayName());
       }
     }
     ints.forEach((id, f) -> AdvancedSettings.setInt(id, Integer.parseInt(f.getText().trim())));
@@ -145,6 +148,11 @@ public final class BranchTabConfigurable implements Configurable {
     }
     flags.forEach((id, c) -> AdvancedSettings.setBoolean(id, c.isSelected()));
     texts.forEach((id, f) -> AdvancedSettings.setString(id, f.getText()));
+  }
+
+  // 0 turns the /compact suggestion off; minutes start at 1
+  private static int min(String id) {
+    return id.equals("branch.tab.compact.threshold") ? 0 : 1;
   }
 
   @Override public void reset() {
