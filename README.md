@@ -58,7 +58,7 @@ Status: the Windows/Linux code paths are covered by unit tests (window order, ke
 
 For many projects open as tabs (macOS) or windows (Windows / Linux), each running an agent in its terminal:
 
-- **Sorting**: tabs on a release branch (`^release([/-].*)?$`) move to the back; each group is sorted by name. A tab you drag by hand stays put until tabs open/close or a branch changes between release and not; **Re-sort** sorts now.
+- **Sorting**: tabs on a release branch (`^release([/-].*)?$`) move to the back; the others are sorted by branch, then project name, the release ones by project name (numbers by value: `#9` before `#10`). A tab you drag by hand stays put until tabs open/close or a branch changes; **Re-sort** sorts now.
 - **● + notification** when a background tab goes ⏳ → ✓ (finished) or → ❓ (waiting for your input; needs the `Notification` hook below).
 - **/compact suggestion**: one notification when an idle agent's context passes 150k (Settings → Tools → Agent Tabs; 0 = off); the panel marks it ⚠.
 - **Shortcuts** (macOS; taken before the terminal; with a single project window only Cmd+T is taken, the others keep their IntelliJ meaning; Cmd+T is left alone while the terminal has focus. Windows / Linux: Ctrl+Alt instead of Cmd and Ctrl+Alt+` for the terminal, see [Platform support](#platform-support)):
