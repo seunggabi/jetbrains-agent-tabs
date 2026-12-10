@@ -6,7 +6,9 @@ import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
@@ -108,8 +110,21 @@ final class Hibernate {
         Messages.showInfoMessage("The folder is gone: " + path, "Wake");
         return;
       }
-      ProjectUtil.openOrImport(Path.of(path), null, true);
+      Project p = ProjectUtil.openOrImport(Path.of(path), null, true);
+      if (p != null) mergeWindowsLater(p);
     });
+  }
+
+  /** Window → Merge All Windows, so a woken project joins the tab group even when macOS opened it as its own window. */
+  private static void mergeWindowsLater(Project p) {
+    // the new NSWindow is ordered in after the open returns; merging before that leaves it out
+    Timer t = new Timer(1000, e -> {
+      JFrame f = p.isDisposed() ? null : WindowManager.getInstance().getFrame(p);
+      AnAction a = ActionManager.getInstance().getAction("MergeAllWindowsAction"); // macOS only; disabled when nothing to merge
+      if (f != null && a != null) ActionManager.getInstance().tryToExecute(a, null, f.getRootPane(), "AgentTabs.Wake", true);
+    });
+    t.setRepeats(false);
+    t.start();
   }
 
   static boolean unsaved(Project p) {
