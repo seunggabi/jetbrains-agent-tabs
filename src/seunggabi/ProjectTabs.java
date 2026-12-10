@@ -121,7 +121,7 @@ final class ProjectTabs {
       if (jf != null && jf.isDisplayable()) open.add(new Tab(p, jf, null));
     }
     Pattern release = releasePattern();
-    return windowOrder(open, o -> o.project().getName(), o -> release != null && isRelease(o.project(), release),
+    return windowOrder(open, o -> sortKey(o.project(), release), o -> release != null && isRelease(o.project(), release),
         AdvancedSettings.getBoolean("branch.tab.sort"), AdvancedSettings.getBoolean("branch.tab.sort.by.name"));
   }
 
@@ -355,8 +355,8 @@ final class ProjectTabs {
       if (current.size() < 2) continue;
       // A project whose branch is not read yet would be taken as active and moved twice
       if (!current.stream().allMatch(o -> BranchTitleInfoProvider.ready(o.project()))) continue;
-      // Active (non-release) first, then release; by name in each half, or kept in opening/dragged order
-      java.util.function.Function<Tab, String> name = o -> o.project().getName();
+      // Active (non-release) first by branch, then release by name; or kept in opening/dragged order
+      java.util.function.Function<Tab, String> name = o -> sortKey(o.project(), release);
       java.util.function.Predicate<Tab> rel = o -> isRelease(o.project(), release);
       String key = groupKey(current, name, rel);
       keys.add(key);
@@ -379,7 +379,7 @@ final class ProjectTabs {
     List<T> active = new ArrayList<>(), idle = new ArrayList<>();
     for (T o : tabs) (release.test(o) ? idle : active).add(o);
     if (byName) {
-      Comparator<T> c = Comparator.comparing(name, String.CASE_INSENSITIVE_ORDER);
+      Comparator<T> c = Comparator.comparing(name, ProjectTabs::natural);
       active.sort(c);
       idle.sort(c);
     }
@@ -388,10 +388,42 @@ final class ProjectTabs {
     return out;
   }
 
+  /** Case-insensitive, digit runs by value: "#9" before "#10", "BACKLOG-999" before "BACKLOG-1049". */
+  static int natural(String a, String b) {
+    int i = 0, j = 0;
+    while (i < a.length() && j < b.length()) {
+      if (Character.isDigit(a.charAt(i)) && Character.isDigit(b.charAt(j))) {
+        int si = i, sj = j;
+        while (i < a.length() && Character.isDigit(a.charAt(i))) i++;
+        while (j < b.length() && Character.isDigit(b.charAt(j))) j++;
+        String x = a.substring(si, i).replaceFirst("^0+(?=.)", ""), y = b.substring(sj, j).replaceFirst("^0+(?=.)", "");
+        int d = x.length() != y.length() ? Integer.compare(x.length(), y.length()) : x.compareTo(y);
+        if (d != 0) return d;
+      } else {
+        int d = Character.compare(Character.toLowerCase(a.charAt(i)), Character.toLowerCase(b.charAt(j)));
+        if (d != 0) return d;
+        i++;
+        j++;
+      }
+    }
+    return Integer.compare(a.length() - i, b.length() - j);
+  }
+
   /** Same set of tabs and release states → same key, whatever their order: a hand-dragged order is kept until it changes. */
   static <T> String groupKey(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release) {
     return String.join(",", tabs.stream().filter(release.negate()).map(name).sorted().toList())
         + "|" + String.join(",", tabs.stream().filter(release).map(name).sorted().toList());
+  }
+
+  private static String sortKey(Project p, Pattern release) {
+    String branch = BranchTitleInfoProvider.cachedBranch(p);
+    return sortKey(p.getName(), branch, isRelease(branch, release));
+  }
+
+  /** Active tabs sort by branch, then project name; release tabs (all on similar branches) by project name. */
+  static String sortKey(String name, String branch, boolean release) {
+    // NUL sorts before any character, so branch "a" comes before "a-b"
+    return release ? name : branch + "\u0000" + name;
   }
 
   private static List<String> names(List<Tab> tabs) {

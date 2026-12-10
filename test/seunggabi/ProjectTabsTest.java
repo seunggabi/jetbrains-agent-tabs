@@ -131,4 +131,19 @@ class ProjectTabsTest {
     assertFalse(ProjectTabs.reselect(null, "b", nil));
     assertFalse(ProjectTabs.reselect(nil, "b", nil));
   }
+
+  @Test void activeTabsSortByBranchThenNameReleaseByName() {
+    Map<String, String> br = Map.of("z", "feat/a", "y", "feat/a-b", "x", "feat/a", "w", "release/1", "v", "release/2");
+    Predicate<String> rel = s -> RELEASE.matcher(br.get(s)).find();
+    Function<String, String> key = s -> ProjectTabs.sortKey(s, br.get(s), rel.test(s));
+    assertEquals(List.of("x", "z", "y", "v", "w"), ProjectTabs.order(List.of("w", "y", "z", "v", "x"), key, rel, true));
+  }
+
+  @Test void naturalOrderComparesDigitRunsByValue() {
+    List<String> l = new java.util.ArrayList<>(List.of("feat/#10", "BACKLOG-1049", "feat/#9", "backlog-999", "feat/#09x", "a", "A1"));
+    l.sort(ProjectTabs::natural);
+    assertEquals(List.of("a", "A1", "backlog-999", "BACKLOG-1049", "feat/#9", "feat/#09x", "feat/#10"), l);
+    assertEquals(0, ProjectTabs.natural("Abc", "abc"));
+    assertTrue(ProjectTabs.natural("a\u0000z", "a-b\u0000a") < 0);
+  }
 }
