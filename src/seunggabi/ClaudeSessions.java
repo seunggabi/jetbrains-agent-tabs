@@ -67,11 +67,12 @@ final class ClaudeSessions {
     return out;
   }
 
+  // -u (all tmux calls): an IDE started from Finder has no LANG, and tmux then prints every tab in -F output as "_", so nothing parses
   private static List<String[]> readPanes() {
     List<String[]> out = new ArrayList<>();
     String tmux = tmux();
     if (tmux == null || !serverMayRun(System.getenv("TMUX_TMPDIR"))) return out;
-    String text = Procs.output(new ProcessBuilder(tmux, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
+    String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
         .redirectErrorStream(true), 3);
     if (text == null) return out;
     for (String line : text.split("\n")) {
@@ -94,7 +95,7 @@ final class ClaudeSessions {
     if (!serverMayRun(System.getenv("TMUX_TMPDIR"))) { states = java.util.Map.of(); return; } // no spawn every 2 s without tmux
     // a throw out of a scheduleWithFixedDelay task cancels every later run, and the marks would stop updating for good
     try {
-      String text = Procs.output(new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true), 3);
+      String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true), 3);
       states = text == null ? java.util.Map.of() : parseSessions(text);
     } catch (RuntimeException e) {
       states = java.util.Map.of();
@@ -164,7 +165,7 @@ final class ClaudeSessions {
   static boolean sessionExists(String basePath) {
     String tmux = tmux();
     if (tmux == null || basePath == null) return false;
-    String text = Procs.output(new ProcessBuilder(tmux, "list-sessions", "-F", "#{session_name}\t#{session_path}").redirectErrorStream(true), 3);
+    String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-sessions", "-F", "#{session_name}\t#{session_path}").redirectErrorStream(true), 3);
     if (text == null) return false;
     try {
       return hasSession(text, variants(basePath));
@@ -395,14 +396,14 @@ final class ClaudeSessions {
   static boolean send(String pane, String text) {
     String tmux = tmux();
     if (tmux == null || pane.isEmpty()) return false;
-    if (Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "-l", text), 3) == null) return false;
+    if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", text), 3) == null) return false;
     try {
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return false;
     }
-    return Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "Enter"), 3) != null;
+    return Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "Enter"), 3) != null;
   }
 
   static String shortModel(String m) {
