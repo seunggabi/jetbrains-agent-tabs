@@ -48,6 +48,8 @@ public final class BranchTabConfigurable implements Configurable {
     root.add(flag("branch.tab.sort", SystemInfo.isMac ? "Move release-branch tabs to the back (macOS window tabs)"
         : "Number project windows with release branches last (shortcuts and Project Tabs order)"));
     root.add(indent(flag("branch.tab.sort.by.name", "By name inside each half (off = keep opening order)")));
+    root.add(indent(flag("branch.tab.release.attention", "Release tabs: ❓ waiting, then ⏳ working / ● unseen first (the tab you are in stays put)")));
+    root.add(indent(flag("branch.tab.release.by.name", "Release tabs: by name inside each rank (off = keep their order)")));
     root.add(text("branch.tab.release.regex", "Release branch regex", "e.g. ^(release|main)([/-].*)?$"));
     root.add(Box.createVerticalStrut(8));
     root.add(flag("branch.tab.shortcuts", (SystemInfo.isMac ? "Tab" : "Window") + " shortcuts: "
