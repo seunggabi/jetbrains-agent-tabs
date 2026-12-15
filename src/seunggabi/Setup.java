@@ -5,7 +5,9 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.notification.Notification;
 import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationType;
+import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.startup.ProjectActivity;
@@ -30,12 +32,18 @@ public final class Setup implements ProjectActivity {
   private static final String WELCOMED = "branch.tab.welcomed";
   private static final String REPO = "https://github.com/seunggabi/claude-dashboard";
   private static final String TABBING = "AppleWindowTabbingMode";
-  private static boolean missingShown, hookShown, welcomeShown;
+  /** An action that Project Window Tabs (plugin id seunggabi.window-tabs) registers: present only while it is installed and enabled. */
+  private static final String WINDOW_TABS_ACTION = "WindowTabs.Stack";
+  /** Id of the Settings → Plugins page; matched by id so no internal plugin-manager class is referenced. */
+  private static final String PLUGINS_PAGE = "preferences.pluginManager";
+  private static final String WINDOW_TABS_SUGGESTED = "agent.tabs.window.tabs.suggested";
+  private static boolean missingShown, hookShown, welcomeShown, windowTabsShown;
 
   @Override public Object execute(Project p, Continuation<? super Unit> c) {
     preloadTabbing();
     ApplicationManager.getApplication().invokeLater(() -> {
       welcome(p);
+      suggestWindowTabs(p);
       String dash = dashboard();
       if (dash == null) dashboardMissing(p);
       else if (!hooked()) hookMissing(p, dash);
@@ -117,6 +125,30 @@ public final class Setup implements ProjectActivity {
         "Run <code>claude-dashboard setup</code> once so the tabs show when Claude works (⏳) or waits for you (❓).",
         NotificationType.INFORMATION);
     n.addAction(NotificationAction.createSimpleExpiring("Run setup", () -> terminal(p, "'" + dash + "' setup")));
+    n.notify(p);
+  }
+
+  /**
+   * Windows and Linux have no merged window tabs: suggest the companion plugin Project Window Tabs once, unless it is installed.
+   * It shows the projects as a tab strip in the same order and with the same ⏳ / ❓ / ✓ titles. Public API only (the
+   * Marketplace rejects PluginManagerCore / PluginManagerConfigurable): installed = its action is registered, and Install
+   * opens Settings → Plugins, where the user searches for it.
+   */
+  static synchronized void suggestWindowTabs(Project p) {
+    PropertiesComponent props = PropertiesComponent.getInstance();
+    if (SystemInfo.isMac || windowTabsShown || props.getBoolean(WINDOW_TABS_SUGGESTED) || p.isDisposed()) return;
+    if (ActionManager.getInstance().getAction(WINDOW_TABS_ACTION) != null) return;
+    windowTabsShown = true;
+    props.setValue(WINDOW_TABS_SUGGESTED, true);
+    Notification n = new Notification("Agent Tabs", "Project windows as tabs",
+        "Project Window Tabs stacks the project windows in one place and adds a tab strip in Agent Tabs order, "
+            + "with the same ⏳ / ❓ / ✓ state, like merged window tabs on macOS. "
+            + "Install opens Settings → Plugins: search the Marketplace tab for \"Project Window Tabs\".",
+        NotificationType.INFORMATION);
+    n.addAction(NotificationAction.createSimpleExpiring("Install", () -> ShowSettingsUtil.getInstance()
+        .showSettingsDialog(p, c -> c instanceof SearchableConfigurable s && PLUGINS_PAGE.equals(s.getId()), null)));
+    n.addAction(NotificationAction.createSimpleExpiring("Learn more",
+        () -> BrowserUtil.browse("https://github.com/seunggabi/jetbrains-window-tabs")));
     n.notify(p);
   }
 
