@@ -59,6 +59,9 @@ public final class BranchTabConfigurable implements Configurable {
     root.add(text("branch.tab.agent.command", "Start Agent without claude-dashboard", "e.g. claude"));
     root.add(flag("branch.tab.pr", "PR number and CI (#123 ✓ / ⏳ / ✗) per tab via gh, every 60 s (trusted projects only)"));
     root.add(flag("branch.tab.notify", "● and system notification when a background terminal goes ⏳ → ✓"));
+    root.add(flag("branch.tab.sync", "Merge the base branch into idle tabs (git pull origin <base>); conflicts go to the tab's agent"));
+    root.add(number("branch.tab.sync.minutes", "Every (minutes)"));
+    root.add(text("branch.tab.sync.base", "Base branch", "empty = origin/release, else origin's default, else main / master"));
     root.add(number("branch.tab.compact.threshold", "Suggest /compact when an idle agent's context passes (k tokens, 0 = off)"));
     if (SystemInfo.isMac) { // no window tabs elsewhere
       tabs.setAlignmentX(Component.LEFT_ALIGNMENT);

@@ -245,13 +245,7 @@ final class ClaudeSessions {
   static Info info(String basePath, List<String[]> panes) {
     if (basePath == null) return Info.NONE;
     Set<String> paths = variants(basePath);
-    String pane = "";
-    for (String[] f : panes) {
-      if (paths.contains(f[1]) && !SHELLS.contains(f[2])) {
-        pane = f[0];
-        break;
-      }
-    }
+    String pane = pane(paths, panes);
     Optional<Path> transcript = transcript(paths);
     if (transcript.isEmpty()) return new Info("", 0, pane, 0, 0);
     Totals t = totals(transcript.get());
@@ -264,6 +258,27 @@ final class ClaudeSessions {
     }
     if (last == null) last = turn(lastUsage(transcript.get()));
     return new Info(last.model(), last.context(), pane, in, out);
+  }
+
+  /**
+   * The pane running the agent: one in the project folder, else the only one below it (the agent was started in a
+   * subfolder). Several below and none in the folder is ambiguous: "" rather than /compact in the wrong session.
+   */
+  static String pane(Set<String> paths, List<String[]> panes) {
+    String below = "";
+    int n = 0;
+    for (String[] f : panes) {
+      if (SHELLS.contains(f[2])) continue;
+      if (paths.contains(f[1])) return f[0];
+      for (String p : paths) {
+        if (f[1].startsWith(p.endsWith("/") ? p : p + "/")) {
+          below = f[0];
+          n++;
+          break;
+        }
+      }
+    }
+    return n == 1 ? below : "";
   }
 
   /** Model and context of an assistant usage line; nothing for null. */
@@ -372,11 +387,15 @@ final class ClaudeSessions {
     return b.toString();
   }
 
-  /** Types `/compact` and Enter into the pane. */
   static boolean compact(String pane) {
+    return send(pane, "/compact");
+  }
+
+  /** Types one line and Enter into the pane. */
+  static boolean send(String pane, String text) {
     String tmux = tmux();
     if (tmux == null || pane.isEmpty()) return false;
-    if (Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "-l", "/compact"), 3) == null) return false;
+    if (Procs.output(new ProcessBuilder(tmux, "send-keys", "-t", pane, "-l", text), 3) == null) return false;
     try {
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
     } catch (InterruptedException e) {

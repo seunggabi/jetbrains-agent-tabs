@@ -184,6 +184,7 @@ final class ProjectLoad {
       }));
       buttons.add(button("Start Agent", this::startAgent));
       buttons.add(button("/compact", this::compact));
+      buttons.add(button("Sync Base", this::syncBase));
       buttons.add(button("Copy Handoff", this::copyHandoff));
       buttons.add(button("Close Editors", this::closeEditors));
       buttons.add(button("Close Terminals", this::closeTerminals));
@@ -375,18 +376,33 @@ final class ProjectLoad {
       }
     }
 
-    // Types /compact into each selected project's tmux pane, after a confirmation naming them
+    // git pull origin <base> in each selected tab's folder (else this window's project); a conflict goes to its agent
+    private void syncBase() {
+      for (Project p : targets()) ApplicationManager.getApplication().executeOnPooledThread(() -> BaseSync.run(p, true));
+    }
+
+    // Types /compact into each selected project's tmux pane, after a confirmation naming them. The pane is looked up
+    // now (tmux, off the EDT), not taken from the last panel refresh, which may be empty or 3 s old
     private void compact() {
-      List<String> names = new ArrayList<>(), panes = new ArrayList<>();
       List<Row> picked = selectedRows();
       // Nothing selected: this window's own project
       if (picked.isEmpty()) for (Row r : rows) if (r.project() == project) picked.add(r);
-      for (Row r : picked) {
-        String pane = r.claude().pane();
-        if (pane.isEmpty()) continue;
-        names.add(r.name());
-        panes.add(pane);
-      }
+      ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        List<String[]> all = ClaudeSessions.panes();
+        List<String> names = new ArrayList<>(), panes = new ArrayList<>();
+        for (Row r : picked) {
+          String pane = r.path() == null ? "" : ClaudeSessions.pane(ClaudeSessions.variants(r.path()), all);
+          if (pane.isEmpty()) pane = r.claude().pane();
+          if (pane.isEmpty()) continue;
+          names.add(r.name());
+          panes.add(pane);
+        }
+        ApplicationManager.getApplication().invokeLater(() -> confirmCompact(names, panes));
+      });
+    }
+
+    private void confirmCompact(List<String> names, List<String> panes) {
+      if (project.isDisposed()) return;
       if (panes.isEmpty()) {
         Messages.showInfoMessage(project, "No selected (or current) tab has a Claude Code session in tmux.", "/compact");
         return;

@@ -50,6 +50,9 @@
     <advancedSetting id="branch.tab.autoclose" default="true" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
     <advancedSetting id="branch.tab.autoclose.terminals" default="true" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
     <advancedSetting id="branch.tab.autoclose.minutes" default="60" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
+    <advancedSetting id="branch.tab.sync" default="true" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
+    <advancedSetting id="branch.tab.sync.minutes" default="30" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
+    <advancedSetting id="branch.tab.sync.base" default="" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
     <advancedSetting id="branch.tab.hibernate" default="false" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
     <advancedSetting id="branch.tab.hibernate.release" default="true" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
     <advancedSetting id="branch.tab.hibernate.minutes" default="30" bundle="messages.BranchTitleBundle" groupKey="group.advanced.settings.branch.title"/>
