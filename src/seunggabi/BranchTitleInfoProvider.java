@@ -118,6 +118,14 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     return s == null || !"❓".equals(s.status) ? 0 : s.waitingSince;
   }
 
+  /** Release-tab priority: 0 waits for input (❓), 1 working (⏳) or finished but not looked at yet, 2 idle. */
+  static int attention(Project p) {
+    State s = p.getUserData(STATE);
+    if (s == null) return 2;
+    if ("❓".equals(s.status)) return 0;
+    return "⏳".equals(s.status) || s.unseen ? 1 : 2;
+  }
+
   static PullRequests.Pr pr(Project p) {
     State s = p.getUserData(STATE);
     return s == null ? PullRequests.Pr.NONE : s.pr;

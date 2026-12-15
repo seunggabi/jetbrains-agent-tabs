@@ -41,8 +41,19 @@ class ProjectTabsTest {
     assertFalse(ProjectTabs.isRelease("release/1", null), "blank or invalid regex");
   }
 
-  @Test void releaseTabsGoLastSortedByNameCaseInsensitive() {
-    assertEquals(List.of("a", "C", "f", "b", "d", "e"), ProjectTabs.order(List.of("d", "a", "e", "C", "b", "f"), NAME, REL, true));
+  @Test void releaseTabsGoLastKeepingTheirOrder() {
+    assertEquals(List.of("a", "C", "f", "d", "e", "b"), ProjectTabs.order(List.of("d", "a", "e", "C", "b", "f"), NAME, REL, true));
+  }
+
+  @Test void waitingThenWorkingReleaseTabsComeFirstAmongRelease() {
+    java.util.function.ToIntFunction<String> rank = o -> o.equals("e") ? 0 : o.equals("b") ? 1 : 2;
+    assertEquals(List.of("a", "C", "f", "e", "b", "d"), ProjectTabs.order(List.of("d", "a", "e", "C", "b", "f"), NAME, REL, rank, true));
+    assertNotEquals(ProjectTabs.groupKey(List.of("a", "d"), NAME, REL, o -> 2), ProjectTabs.groupKey(List.of("a", "d"), NAME, REL, o -> 1));
+  }
+
+  @Test void releaseByNameSortsInsideEachRank() {
+    java.util.function.ToIntFunction<String> rank = o -> o.equals("e") ? 0 : 2;
+    assertEquals(List.of("a", "C", "f", "e", "b", "d"), ProjectTabs.order(List.of("d", "a", "e", "C", "b", "f"), NAME, REL, rank, true, true));
   }
 
   @Test void manualOrderIsKeptInsideEachHalf() {
@@ -64,7 +75,7 @@ class ProjectTabsTest {
 
   @Test void windowsOffMacUseTheTabOrder() {
     List<String> opened = List.of("d", "a", "e", "C", "b", "f");
-    assertEquals(List.of("a", "C", "f", "b", "d", "e"), ProjectTabs.windowOrder(opened, NAME, REL, true, true));
+    assertEquals(List.of("a", "C", "f", "d", "e", "b"), ProjectTabs.windowOrder(opened, NAME, REL, true, true));
     assertEquals(List.of("a", "C", "f", "d", "e", "b"), ProjectTabs.windowOrder(opened, NAME, REL, true, false));
   }
 
@@ -132,11 +143,11 @@ class ProjectTabsTest {
     assertFalse(ProjectTabs.reselect(nil, "b", nil));
   }
 
-  @Test void activeTabsSortByBranchThenNameReleaseByName() {
+  @Test void activeTabsSortByBranchThenNameReleaseKeepOrder() {
     Map<String, String> br = Map.of("z", "feat/a", "y", "feat/a-b", "x", "feat/a", "w", "release/1", "v", "release/2");
     Predicate<String> rel = s -> RELEASE.matcher(br.get(s)).find();
     Function<String, String> key = s -> ProjectTabs.sortKey(s, br.get(s), rel.test(s));
-    assertEquals(List.of("x", "z", "y", "v", "w"), ProjectTabs.order(List.of("w", "y", "z", "v", "x"), key, rel, true));
+    assertEquals(List.of("x", "z", "y", "w", "v"), ProjectTabs.order(List.of("w", "y", "z", "v", "x"), key, rel, true));
   }
 
   @Test void naturalOrderComparesDigitRunsByValue() {

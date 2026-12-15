@@ -31,10 +31,12 @@ import java.awt.event.KeyEvent;
 import java.awt.Component;
 import javax.swing.Timer;
 import java.lang.reflect.Method;
+import com.intellij.openapi.wm.StatusBar;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -122,13 +124,19 @@ final class ProjectTabs {
     }
     Pattern release = releasePattern();
     return windowOrder(open, o -> sortKey(o.project(), release), o -> release != null && isRelease(o.project(), release),
-        AdvancedSettings.getBoolean("branch.tab.sort"), AdvancedSettings.getBoolean("branch.tab.sort.by.name"));
+        o -> rank(o, force), AdvancedSettings.getBoolean("branch.tab.sort"), AdvancedSettings.getBoolean("branch.tab.sort.by.name"),
+        AdvancedSettings.getBoolean("branch.tab.release.by.name"));
   }
 
   /** Window order off macOS: as opened when sorting is off, else non-release first, then release (see order). */
   static <T> List<T> windowOrder(List<T> open, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release,
                                  boolean sort, boolean byName) {
     return sort ? order(open, name, release, byName) : new ArrayList<>(open);
+  }
+
+  static <T> List<T> windowOrder(List<T> open, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release,
+                                 java.util.function.ToIntFunction<T> rank, boolean sort, boolean byName, boolean releaseByName) {
+    return sort ? order(open, name, release, rank, byName, releaseByName) : new ArrayList<>(open);
   }
 
   // NSWindow.tabbedWindows is nil when the window is not tabbed; non-project windows are skipped
@@ -358,30 +366,45 @@ final class ProjectTabs {
       // Active (non-release) first by branch, then release by name; or kept in opening/dragged order
       java.util.function.Function<Tab, String> name = o -> sortKey(o.project(), release);
       java.util.function.Predicate<Tab> rel = o -> isRelease(o.project(), release);
-      String key = groupKey(current, name, rel);
+      java.util.function.ToIntFunction<Tab> busy = o -> rank(o, now);
+      String key = groupKey(current, name, rel, busy);
       keys.add(key);
       if (!now && settled.contains(key)) continue;
-      List<Tab> desired = order(current, name, rel, AdvancedSettings.getBoolean("branch.tab.sort.by.name"));
+      List<Tab> desired = order(current, name, rel, busy, AdvancedSettings.getBoolean("branch.tab.sort.by.name"),
+          AdvancedSettings.getBoolean("branch.tab.release.by.name"));
       if (desired.equals(current)) {
         pending.remove(key);
       } else {
         LOG.debug("reorder " + names(current) + " -> " + names(desired));
         open.incrementAndGet();
-        reorder(t.window(), desired, key, desired.stream().anyMatch(o -> ideFullScreen(o.frame())), done);
+        reorder(t.window(), desired, key, desired.stream().anyMatch(o -> ideFullScreen(o.frame())), why(current, desired, busy),
+            desired.get(0).project(), done);
       }
     }
     pending.retainAll(keys);
     settled = keys;
   }
 
-  /** Non-release tabs first, then release ones; each half by name (case-insensitive) or kept in the given order. */
+  /** Non-release tabs first (by name, case-insensitive, or kept in the given order), then release ones in the given order. */
   static <T> List<T> order(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release, boolean byName) {
+    return order(tabs, name, release, o -> 2, byName, false);
+  }
+
+  /** As above; release tabs are ranked by `rank` (lower first: waiting, working, idle), equal ranks in the given order. */
+  static <T> List<T> order(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release,
+                           java.util.function.ToIntFunction<T> rank, boolean byName) {
+    return order(tabs, name, release, rank, byName, false);
+  }
+
+  /** As above; `releaseByName` also sorts the release tabs by name before ranking (equal ranks then by name). */
+  static <T> List<T> order(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release,
+                           java.util.function.ToIntFunction<T> rank, boolean byName, boolean releaseByName) {
     List<T> active = new ArrayList<>(), idle = new ArrayList<>();
     for (T o : tabs) (release.test(o) ? idle : active).add(o);
+    if (byName && releaseByName) idle.sort(Comparator.comparing(name, ProjectTabs::natural));
+    idle.sort(Comparator.comparingInt(rank));
     if (byName) {
-      Comparator<T> c = Comparator.comparing(name, ProjectTabs::natural);
-      active.sort(c);
-      idle.sort(c);
+      active.sort(Comparator.comparing(name, ProjectTabs::natural));
     }
     List<T> out = new ArrayList<>(active);
     out.addAll(idle);
@@ -411,8 +434,28 @@ final class ProjectTabs {
 
   /** Same set of tabs and release states → same key, whatever their order: a hand-dragged order is kept until it changes. */
   static <T> String groupKey(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release) {
+    return groupKey(tabs, name, release, o -> 2);
+  }
+
+  /** A release tab changing rank (starting work, waiting, being looked at) changes the key, so the group is sorted again. */
+  static <T> String groupKey(List<T> tabs, java.util.function.Function<T, String> name, java.util.function.Predicate<T> release,
+                             java.util.function.ToIntFunction<T> rank) {
     return String.join(",", tabs.stream().filter(release.negate()).map(name).sorted().toList())
-        + "|" + String.join(",", tabs.stream().filter(release).map(name).sorted().toList());
+        + "|" + String.join(",", tabs.stream().filter(release).map(o -> (rank.applyAsInt(o) < 2 ? rank.applyAsInt(o) : "") + name.apply(o)).sorted().toList());
+  }
+
+  private static final Map<Project, Integer> shownRank = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  /**
+   * Release-tab rank (see BranchTitleInfoProvider.attention). The tab you are in keeps the rank it had when you
+   * arrived, so it does not jump under you while you work in it; it moves once you leave (or Re-sort is pressed).
+   */
+  static int rank(Tab t, boolean refresh) {
+    if (!AdvancedSettings.getBoolean("branch.tab.release.attention")) return 2;
+    int r = BranchTitleInfoProvider.attention(t.project());
+    if (!refresh && t.frame().isActive()) return shownRank.getOrDefault(t.project(), r);
+    shownRank.put(t.project(), r);
+    return r;
   }
 
   private static String sortKey(Project p, Pattern release) {
@@ -424,6 +467,18 @@ final class ProjectTabs {
   static String sortKey(String name, String branch, boolean release) {
     // NUL sorts before any character, so branch "a" comes before "a-b"
     return release ? name : branch + "\u0000" + name;
+  }
+
+  /** Why the order changes, for the status bar: the first tab that moves and what put it there. */
+  private static String why(List<Tab> current, List<Tab> desired, java.util.function.ToIntFunction<Tab> rank) {
+    for (int i = 0; i < desired.size(); i++) {
+      Tab t = desired.get(i);
+      if (t.equals(current.get(i))) continue;
+      int r = rank.applyAsInt(t);
+      String reason = r == 0 ? "waits for input ❓" : r == 1 && isRelease(t.project(), releasePattern()) ? "is working ⏳ or unseen ●" : "tab order updated";
+      return "Agent Tabs: " + t.project().getName() + " moved to position " + (i + 1) + " — " + reason;
+    }
+    return "Agent Tabs: tab order updated";
   }
 
   private static List<String> names(List<Tab> tabs) {
@@ -635,7 +690,7 @@ final class ProjectTabs {
   }
 
   // addTabbedWindow:ordered: moves a window that is already in the group; the selected tab is restored after
-  private static void reorder(ID anyWindow, List<Tab> desired, String key, boolean ideFullScreen, Runnable done) {
+  private static void reorder(ID anyWindow, List<Tab> desired, String key, boolean ideFullScreen, String why, Project owner, Runnable done) {
     List<ID> ids = new ArrayList<>();
     for (Tab t : desired) ids.add(t.window());
     Foundation.executeOnMainThread(true, false, () -> { try {
@@ -684,7 +739,11 @@ final class ProjectTabs {
         else Foundation.invoke(ids.get(i - 1), "addTabbedWindow:ordered:", ids.get(i), NS_WINDOW_ABOVE);
       }
       if (reselect(selected, Foundation.invoke(group, "selectedWindow"), ID.NIL)) Foundation.invoke(group, "setSelectedWindow:", selected);
-      ApplicationManager.getApplication().invokeLater(() -> { pending.remove(key); redrawTabBars(); });
+      ApplicationManager.getApplication().invokeLater(() -> {
+        pending.remove(key);
+        redrawTabBars();
+        if (!owner.isDisposed()) StatusBar.Info.set(why, owner);
+      });
     } finally { done.run(); } });
   }
 
