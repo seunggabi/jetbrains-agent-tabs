@@ -180,6 +180,7 @@ final class Hibernate {
 
   /** Once a minute per project (from its title poller, EDT). */
   static void minute(Project p, boolean frameActive, long idleSince) {
+    BaseSync.minute(p);
     if (AdvancedSettings.getBoolean("branch.tab.autoclose")) autoClose(p, frameActive, idleSince);
     if (AdvancedSettings.getBoolean("branch.tab.autoclose.terminals") && leftAlone(p, frameActive, idleSince)) {
       try {
