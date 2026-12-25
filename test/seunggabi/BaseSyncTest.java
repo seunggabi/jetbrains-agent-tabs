@@ -48,6 +48,9 @@ class BaseSyncTest {
     Files.createDirectories(origin);
     git(origin, "init", "--bare", "-b", "release");
     git(t, "clone", origin.toString(), "me");
+    // sync() runs plain git, and a merge needs an identity: a CI runner has none
+    git(me, "config", "user.name", "t");
+    git(me, "config", "user.email", "t@t");
     write(me.resolve("f.txt"), "one\n");
     git(me, "add", ".");
     git(me, "commit", "-m", "init");
