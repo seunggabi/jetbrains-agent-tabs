@@ -14,6 +14,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.wm.ToolWindowAnchor;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowFactory;
@@ -184,7 +185,7 @@ final class ProjectLoad {
       @Override public String getToolTipText(MouseEvent ev) { // full text of a cut-off cell
         int r = rowAtPoint(ev.getPoint()), c = columnAtPoint(ev.getPoint());
         String s = r < 0 || c < 0 ? "" : String.valueOf(getValueAt(r, c));
-        return s.isEmpty() ? null : s;
+        return s.isEmpty() ? null : "<html>" + StringUtil.escapeXmlEntities(s) + "</html>";
       }
     };
     private final Timer timer;
@@ -199,6 +200,8 @@ final class ProjectLoad {
       this.tw = tw;
       table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
       table.setAutoCreateRowSorter(false);
+      // A project or branch named "<html>..." must show as text
+      ((JComponent) table.getDefaultRenderer(Object.class)).putClientProperty("html.disable", true);
       int[] widths = {24, 0, 0, 130, 80, 0, 0, 44, 40};
       for (int i = 0; i < widths.length; i++) if (widths[i] > 0) table.getColumnModel().getColumn(i).setMaxWidth(widths[i]);
       table.addMouseListener(new MouseAdapter() {
