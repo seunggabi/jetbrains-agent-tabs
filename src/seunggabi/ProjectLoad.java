@@ -28,6 +28,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.KeyStroke;
@@ -84,10 +85,7 @@ final class ProjectLoad {
       Project p = t.project();
       if (p.isDisposed() || BranchTitleInfoProvider.home(p)) continue; // not the IDE's own welcome project
       String b = BranchTitleInfoProvider.cachedBranch(p);
-      String st = BranchTitleInfoProvider.status(p);
-      long waiting = "❓".equals(st) ? BranchTitleInfoProvider.waitingSince(p) : 0;
-      st = label(st, BranchTitleInfoProvider.unseen(p), noAgent.contains(p));
-      if (waiting > 0) st += " " + ClaudeSessions.duration((System.currentTimeMillis() - waiting) / 1000); // 🔴 waiting 3m
+      String st = label(p, noAgent.contains(p));
       if (DumbService.getInstance(p).isDumb()) st += " idx";
       out.add(new Row(p, b, st, BranchTitleInfoProvider.pr(p).label(), editors(p), terminals(p), BranchTitleInfoProvider.lastActive(p),
           ProjectTabs.isRelease(b, release), claude.getOrDefault(p, ClaudeSessions.Info.NONE),
@@ -105,6 +103,14 @@ final class ProjectLoad {
     return out;
   }
 
+  /** EDT. The project's state now, with how long it has waited or worked: "🔴 waiting 3m". */
+  static String label(Project p, boolean noAgent) {
+    String st = BranchTitleInfoProvider.status(p);
+    long since = "❓".equals(st) ? BranchTitleInfoProvider.waitingSince(p) : "⏳".equals(st) ? BranchTitleInfoProvider.workingSince(p) : 0;
+    return label(st, BranchTitleInfoProvider.unseen(p), noAgent)
+        + (since > 0 ? " " + ClaudeSessions.duration((System.currentTimeMillis() - since) / 1000) : "");
+  }
+
   /** Panel text of a ❓ / ⏳ / ✓ status; a finish not looked at yet (● in the title) is told apart from idle. */
   static String label(String status, boolean unseen, boolean noAgent) {
     return switch (status) {
@@ -114,14 +120,21 @@ final class ProjectLoad {
     };
   }
 
-  /** "🔴 1  🟡 2": how many open tabs are in each state, states without a tab left out. */
-  static String counts(List<String> labels) {
+  /** "🔴 1", "🟡 2": how many open tabs are in each state, states without a tab left out. */
+  static List<String> counts(List<String> labels) {
     List<String> out = new ArrayList<>();
     for (String icon : List.of("🔴", "🟡", "🔵", "🟢", "⚪")) {
       long n = labels.stream().filter(l -> l.startsWith(icon)).count();
       if (n > 0) out.add(icon + " " + n);
     }
-    return String.join("  ", out);
+    return out;
+  }
+
+  /** `first`, then the rest of `all` in its own order. */
+  static List<String> recent(List<String> first, List<String> all) {
+    java.util.LinkedHashSet<String> s = new java.util.LinkedHashSet<>(first);
+    s.addAll(all);
+    return List.copyOf(s);
   }
 
   static String heap() {
@@ -176,10 +189,13 @@ final class ProjectLoad {
 
   static final class Panel implements Disposable {
     private static final String[] COLUMNS = {"#", "Project", "Branch", "Status", "PR", "Claude", "In/Out", "E/T", "Seen"};
+    private static final String RECENT = "agent.tabs.buttons.recent"; // one list for all projects
     final JComponent root;
     private final Project project;
     private final ToolWindow tw;
     private final JLabel heapLabel = new JLabel();
+    private final JPanel states = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0)); // one button per state
+    private List<String> shownStates = List.of();
     private final Model model = new Model();
     private final JTable table = new JTable(model) {
       @Override public String getToolTipText(MouseEvent ev) { // full text of a cut-off cell
@@ -188,7 +204,7 @@ final class ProjectLoad {
         return s.isEmpty() ? null : "<html>" + StringUtil.escapeXmlEntities(s) + "</html>";
       }
     };
-    private final Timer timer;
+    private final Timer timer, order;
     private List<Row> rows = List.of();
     private Map<Project, ClaudeSessions.Info> claude = new HashMap<>();
     private Set<Project> noAgent = Set.of(); // from the last background read; empty until then
@@ -219,24 +235,43 @@ final class ProjectLoad {
       });
       // Wraps in a narrow side panel instead of hiding buttons
       JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 2));
-      buttons.add(button("Go", this::go));
+      buttons.add(button("🎯 Go", this::go));
       buttons.add(button("👉 Me", this::selectMe));
-      buttons.add(button("Select Release", this::selectRelease));
-      buttons.add(button("Re-sort", () -> {
+      buttons.add(button("📦 Select Release", this::selectRelease));
+      buttons.add(button("🔃 Re-sort", () -> {
         ProjectTabs.resort();
         refresh();
       }));
-      buttons.add(button("Start Agent", this::startAgent));
-      buttons.add(button("/compact", this::compact));
-      buttons.add(button("Sync Base", this::syncBase));
-      buttons.add(button("Copy Handoff", this::copyHandoff));
-      buttons.add(button("Close Editors", this::closeEditors));
-      buttons.add(button("Close Terminals", this::closeTerminals));
-      buttons.add(button("Hibernate", this::hibernate));
-      buttons.add(button("Wake", this::wake));
+      buttons.add(button("💬 Chats", () -> AgentChats.open(project, selected())));
+      buttons.add(button("🤖 Start Agent", this::startAgent));
+      buttons.add(button("🧹 /compact", this::compact));
+      buttons.add(button("🔄 Sync Base", this::syncBase));
+      buttons.add(button("📋 Copy Handoff", this::copyHandoff));
+      buttons.add(button("📄 Close Editors", this::closeEditors));
+      buttons.add(button("💻 Close Terminals", this::closeTerminals));
+      buttons.add(button("💤 Hibernate", this::hibernate));
+      buttons.add(button("⏰ Wake", this::wake));
+      table.addMouseListener(new MouseAdapter() {
+        @Override public void mousePressed(MouseEvent ev) { // macOS and Linux
+          popup(ev, buttons);
+        }
+
+        @Override public void mouseReleased(MouseEvent ev) { // Windows
+          popup(ev, buttons);
+        }
+      });
+      // Recently used first, but not under the pointer: a second click would hit another button
+      order = new Timer(500, e -> {
+        if (tw.isVisible() && buttons.getMousePosition(true) == null)
+          reorder(buttons, PropertiesComponent.getInstance().getValue(RECENT, "").lines().toList());
+      });
+      order.start();
       JPanel top = new JPanel();
       top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-      top.add(heapLabel);
+      JPanel head = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+      head.add(states);
+      head.add(heapLabel);
+      top.add(head);
       top.add(buttons);
       JPanel p = new JPanel(new BorderLayout(0, 4));
       p.add(top, BorderLayout.NORTH);
@@ -254,8 +289,24 @@ final class ProjectLoad {
 
     private static JButton button(String text, Runnable r) {
       JButton b = new JButton(text);
-      b.addActionListener(e -> r.run());
+      b.addActionListener(e -> {
+        PropertiesComponent props = PropertiesComponent.getInstance();
+        props.setValue(RECENT, String.join("\n", recent(List.of(text), props.getValue(RECENT, "").lines().toList())));
+        r.run();
+      });
       return b;
+    }
+
+    static void reorder(JPanel buttons, List<String> recent) {
+      Map<String, java.awt.Component> byText = new java.util.LinkedHashMap<>();
+      for (java.awt.Component c : buttons.getComponents()) byText.put(((JButton) c).getText(), c);
+      List<String> used = recent.stream().filter(byText::containsKey).toList();
+      List<String> order = recent(used, List.copyOf(byText.keySet()));
+      if (order.equals(List.copyOf(byText.keySet()))) return;
+      // Not remove + add: that would drop the keyboard focus of a button
+      for (int i = 0; i < order.size(); i++) buttons.setComponentZOrder(byText.get(order.get(i)), i);
+      buttons.revalidate();
+      buttons.repaint();
     }
 
     private List<Project> selected() {
@@ -328,8 +379,8 @@ final class ProjectLoad {
       Set<Object> keep = new HashSet<>();
       for (Row r : selectedRows()) keep.add(r.key());
       rows = next;
-      String counts = counts(rows.stream().filter(r -> !r.asleep()).map(Row::status).toList());
-      heapLabel.setText((counts.isEmpty() ? "" : counts + "  ·  ") + heap() + (limits.isEmpty() ? "" : "  ·  " + limits));
+      showStates(counts(rows.stream().filter(r -> !r.asleep()).map(Row::status).toList()));
+      heapLabel.setText(heap() + (limits.isEmpty() ? "" : "  ·  " + limits));
       model.fireTableDataChanged();
       for (int i = 0; i < rows.size(); i++) if (keep.contains(rows.get(i).key())) table.addRowSelectionInterval(i, i);
     }
@@ -400,6 +451,35 @@ final class ProjectLoad {
       cmd.addAll(List.of(args));
       String out = Procs.output(new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD), 5);
       return out == null ? "" : out;
+    }
+
+    // "🔴 2" selects those two rows; rebuilt only on a change, or a click between press and release would be lost
+    private void showStates(List<String> counts) {
+      if (counts.equals(shownStates)) return;
+      shownStates = counts;
+      states.removeAll();
+      for (String c : counts) {
+        JButton b = new JButton(c);
+        String icon = c.substring(0, c.indexOf(' '));
+        b.setToolTipText("Select these tabs");
+        b.addActionListener(e -> {
+          table.clearSelection();
+          for (int i = 0; i < rows.size(); i++) if (rows.get(i).status().startsWith(icon)) table.addRowSelectionInterval(i, i);
+        });
+        states.add(b);
+      }
+      states.revalidate();
+      states.repaint();
+    }
+
+    // The same actions as the buttons, for the row under the pointer (or the selection it is part of)
+    private void popup(MouseEvent ev, JPanel buttons) {
+      int r = table.rowAtPoint(ev.getPoint());
+      if (!ev.isPopupTrigger() || r < 0) return;
+      if (!table.isRowSelected(r)) table.setRowSelectionInterval(r, r);
+      JPopupMenu m = new JPopupMenu();
+      for (java.awt.Component c : buttons.getComponents()) m.add(((JButton) c).getText()).addActionListener(e -> ((JButton) c).doClick());
+      m.show(table, ev.getX(), ev.getY());
     }
 
     private void selectMe() {
@@ -483,6 +563,7 @@ final class ProjectLoad {
 
     @Override public void dispose() {
       timer.stop();
+      order.stop();
     }
 
     private final class Model extends AbstractTableModel {

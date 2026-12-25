@@ -388,6 +388,69 @@ final class ClaudeSessions {
     return out;
   }
 
+  /** One chat line: who is "user", "agent" or "tool" (a run of tool calls, names only). */
+  record Msg(String who, String text) {}
+
+  private static final Pattern TEXT_BLOCK = Pattern.compile("\\{\"type\":\"text\",\"text\":\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
+  private static final Pattern TOOL_NAME = Pattern.compile("\"type\":\"tool_use\",\"id\":\"[^\"]*\",\"name\":\"([^\"]+)\"");
+
+  private record Chat(Path file, long size, List<Msg> msgs) {}
+
+  private static final java.util.Map<String, Chat> CHATS = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The end of the project's newest conversation, oldest first; re-read only when the transcript grew. Off the EDT.
+   * shortcut: only the last 512 KB, read older parts on scroll if a room looks too short.
+   */
+  static List<Msg> chat(String basePath) {
+    Optional<Path> f = basePath == null ? Optional.empty() : transcript(variants(basePath));
+    if (f.isEmpty()) return List.of();
+    Chat c = CHATS.get(basePath);
+    try (RandomAccessFile raf = new RandomAccessFile(f.get().toFile(), "r")) {
+      long len = raf.length(), from = Math.max(0, len - TAIL);
+      if (c != null && c.file().equals(f.get()) && c.size() == len) return c.msgs();
+      byte[] buf = new byte[(int) (len - from)];
+      raf.seek(from);
+      raf.readFully(buf);
+      List<Msg> msgs = messages(new String(buf, StandardCharsets.UTF_8));
+      CHATS.put(basePath, new Chat(f.get(), len, msgs));
+      return msgs;
+    } catch (IOException e) {
+      return c == null ? List.of() : c.msgs();
+    }
+  }
+
+  /** Transcript lines → chat lines: what you typed, what the agent wrote, and its tool calls in between as one line. */
+  static List<Msg> messages(String jsonl) {
+    List<Msg> out = new ArrayList<>();
+    for (String l : jsonl.split("\n")) {
+      if (l.contains("\"isMeta\":true") || l.contains("\"isSidechain\":true")) continue;
+      if (l.contains("\"type\":\"assistant\"")) {
+        Matcher t = TEXT_BLOCK.matcher(l), u = TOOL_NAME.matcher(l);
+        while (t.find()) add(out, "agent", unescape(t.group(1)).trim());
+        while (u.find()) {
+          Msg last = out.isEmpty() ? null : out.get(out.size() - 1);
+          if (last != null && last.who().equals("tool")) {
+            if (!List.of(last.text().split(", ")).contains(u.group(1))) out.set(out.size() - 1, new Msg("tool", last.text() + ", " + u.group(1)));
+          } else out.add(new Msg("tool", u.group(1)));
+        }
+      } else if (l.contains("\"type\":\"user\"") && !l.contains("\"type\":\"tool_result\"")) {
+        Matcher s = USER_TEXT.matcher(l);
+        if (s.find()) add(out, "user", unescape(s.group(1)).trim());
+        else {
+          Matcher t = TEXT_BLOCK.matcher(l);
+          while (t.find()) add(out, "user", unescape(t.group(1)).trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  // "<": command output and notifications Claude Code records as user text
+  private static void add(List<Msg> out, String who, String text) {
+    if (!text.isEmpty() && !(who.equals("user") && text.startsWith("<"))) out.add(new Msg(who, text));
+  }
+
   private static String unescape(String s) {
     StringBuilder b = new StringBuilder();
     for (int i = 0; i < s.length(); i++) {
@@ -414,7 +477,7 @@ final class ClaudeSessions {
   static boolean send(String pane, String text) {
     String tmux = tmux();
     if (tmux == null || pane.isEmpty()) return false;
-    if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", text), 3) == null) return false;
+    if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", "--", literal(text)), 3) == null) return false;
     try {
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
     } catch (InterruptedException e) {
@@ -422,6 +485,55 @@ final class ClaudeSessions {
       return false;
     }
     return Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "Enter"), 3) != null;
+  }
+
+  /** tmux takes an argument's trailing ";" as its own command separator. */
+  static String literal(String text) {
+    return text.endsWith(";") ? text.substring(0, text.length() - 1) + "\\;" : text;
+  }
+
+  /** Presses one key (1, 2, Escape, ...) in the pane, without Enter. */
+  static boolean key(String pane, String key) {
+    String tmux = tmux();
+    return tmux != null && !pane.isEmpty() && Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, key), 3) != null;
+  }
+
+  /** The last non-empty lines on the pane's screen; "" when it cannot be read. */
+  static String screen(String pane, int lines) {
+    String tmux = tmux();
+    String s = tmux == null || pane.isEmpty() ? null : Procs.output(new ProcessBuilder(tmux, "-u", "capture-pane", "-p", "-t", pane), 3);
+    if (s == null) return "";
+    List<String> l = s.lines().filter(x -> !x.isBlank()).map(String::stripTrailing).toList();
+    return String.join("\n", l.subList(Math.max(0, l.size() - lines), l.size()));
+  }
+
+  private static final Pattern INPUT_BOX = Pattern.compile("(?m)^─{10,}.*\\n❯.*\\n(?:(?!─{10}).*\\n){0,12}?─{10,}.*((?:\\n.*){0,8})\\z");
+  private static final Pattern ASKS = Pattern.compile("(?i)esc to cancel|enter to confirm");
+  private static final Pattern OPTION = Pattern.compile("(?m)^[│\\s]*(?:❯\\s*)?(\\d)\\.\\s");
+
+  /**
+   * Claude Code's input box is at the bottom of the screen, so typed text goes there. Anything else (a permission, a
+   * question with or without numbers, a full-screen view) is not typed into: Enter would pick the highlighted answer.
+   */
+  static boolean ready(String screen) {
+    Matcher m = INPUT_BOX.matcher(screen);
+    return m.find() && !ASKS.matcher(m.group(1)).find();
+  }
+
+  /** A question is open and the agent stands still until it is answered. */
+  static boolean asks(String screen) {
+    return !ready(screen) && ASKS.matcher(screen.substring(screen.lastIndexOf('\n') + 1)).find();
+  }
+
+  /** The numbers the open question offers: the last run that starts at 1, so a list in the text above does not count. */
+  static List<String> options(String screen) {
+    List<String> out = new ArrayList<>();
+    Matcher m = OPTION.matcher(screen);
+    while (m.find()) {
+      if (m.group(1).equals("1")) out.clear();
+      if (Integer.parseInt(m.group(1)) == out.size() + 1) out.add(m.group(1));
+    }
+    return out;
   }
 
   static String shortModel(String m) {

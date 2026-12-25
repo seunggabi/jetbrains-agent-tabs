@@ -37,6 +37,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     int tick;
     long unseenSince; // when ● was set (ms), so the oldest unseen tab can be found
     long waitingSince; // when ❓ began (ms): claude-dashboard's epoch, else first seen here
+    long statusSince; // when the status last changed (ms), counted from the IDE start
     volatile PullRequests.Pr pr = PullRequests.Pr.NONE;
     volatile String prBranch; // branch the last PR read was for
     volatile boolean prReading;
@@ -118,6 +119,12 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     return s == null || !"❓".equals(s.status) ? 0 : s.waitingSince;
   }
 
+  /** When the project's agent began working (ms), 0 when it is not ⏳. */
+  static long workingSince(Project p) {
+    State s = p.getUserData(STATE);
+    return s == null || !"⏳".equals(s.status) ? 0 : s.statusSince;
+  }
+
   /** Release-tab priority: 0 waits for input (❓), 1 working (⏳) or finished but not looked at yet, 2 idle. */
   static int attention(Project p) {
     State s = p.getUserData(STATE);
@@ -161,6 +168,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
       long since = ClaudeSessions.waitingSince(p.getBasePath()) * 1000;
       s.waitingSince = since > 0 ? since : "❓".equals(s.status) && s.waitingSince > 0 ? s.waitingSince : System.currentTimeMillis();
     } else s.waitingSince = 0;
+    if (!st.equals(s.status)) s.statusSince = System.currentTimeMillis();
     s.status = st;
     if (s.tick % 30 == 0) checkContext(p, s, st);
     if (s.tick % 60 == 59) Hibernate.minute(p, f.isActive(), Math.max(s.lastActive, s.opened));
