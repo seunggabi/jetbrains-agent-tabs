@@ -9,6 +9,7 @@ import seunggabi.AgentTerminal.Screen;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
@@ -73,7 +74,11 @@ class AgentTerminalTest {
           [ -s then ] && { printf '\\033[2J\\033[H'; cat then; }
         done
         """);
-    String id = AgentTerminal.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "120", "-y", "40", "bash " + dir.resolve("agent.sh") + " " + dir);
+    // Not through AgentTerminal.tmux: it does not call tmux on a machine where no server ever ran (a CI runner)
+    List<String> cmd = new ArrayList<>(List.of(AgentTerminal.executable(), "-u"));
+    cmd.addAll(AgentTerminal.server);
+    cmd.addAll(List.of("new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "120", "-y", "40", "bash " + dir.resolve("agent.sh") + " " + dir));
+    String id = Procs.output(new ProcessBuilder(cmd), 5);
     assertNotNull(id, "tmux new-session");
     AgentTerminal t = new AgentTerminal(id.strip());
     for (int i = 0; i < 100 && !t.screen().text().equals(first); i++) Thread.sleep(50);
