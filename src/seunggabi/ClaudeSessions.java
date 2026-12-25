@@ -272,7 +272,7 @@ final class ClaudeSessions {
       if (SHELLS.contains(f[2])) continue;
       if (paths.contains(f[1])) return f[0];
       for (String p : paths) {
-        if (f[1].startsWith(p.endsWith("/") ? p : p + "/")) {
+        if (below(f[1], p)) {
           below = f[0];
           n++;
           break;
@@ -280,6 +280,24 @@ final class ClaudeSessions {
       }
     }
     return n == 1 ? below : "";
+  }
+
+  private static boolean below(String path, String folder) {
+    return path.startsWith(folder.endsWith("/") ? folder : folder + "/");
+  }
+
+  /**
+   * No tmux pane in or below the folder runs anything but a shell. False without any pane: agents may run elsewhere.
+   * shortcut: an agent outside tmux is not seen while other panes exist, check terminal processes if that matters.
+   */
+  static boolean noAgent(String basePath, List<String[]> panes) {
+    if (basePath == null || panes.isEmpty()) return false;
+    Set<String> paths = variants(basePath);
+    for (String[] f : panes) {
+      if (SHELLS.contains(f[2])) continue;
+      for (String p : paths) if (f[1].equals(p) || below(f[1], p)) return false;
+    }
+    return true;
   }
 
   /** Model and context of an assistant usage line; nothing for null. */
