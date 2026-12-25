@@ -59,10 +59,19 @@ final class ProjectLoad {
   static final String TOOL_WINDOW = "Project Tabs";
 
   record Row(Project project, String branch, String status, String pr, int editors, int terminals, long lastActive,
-             boolean release, ClaudeSessions.Info claude, String path, String name, boolean asleep) {
+             boolean release, ClaudeSessions.Info claude, AgentTerminal terminal, String path, String name, boolean asleep) {
     /** Selection key that survives reloads: the project, or the folder of a hibernated one. */
     Object key() {
       return project != null ? project : path;
+    }
+  }
+
+  /** What a background read found for one project. */
+  record Agent(ClaudeSessions.Info claude, AgentTerminal terminal, boolean none) {
+    static final Agent UNREAD = new Agent(ClaudeSessions.Info.NONE, AgentTerminal.NONE, false);
+
+    static Agent read(String path) {
+      return new Agent(ClaudeSessions.info(path), AgentTerminal.at(path), AgentTerminal.none(path));
     }
   }
 
@@ -77,18 +86,19 @@ final class ProjectLoad {
     return tw == null ? 0 : tw.getContentManager().getContentCount();
   }
 
-  /** EDT: what the IDE knows; Claude info is merged in from the last background read. */
-  static List<Row> rows(Project any, Map<Project, ClaudeSessions.Info> claude, Set<Project> noAgent) {
+  /** EDT: what the IDE knows; the agents are merged in from the last background read. */
+  static List<Row> rows(Project any, Map<Project, Agent> agents) {
     Pattern release = ProjectTabs.releasePattern();
     List<Row> out = new ArrayList<>();
     for (ProjectTabs.Tab t : ProjectTabs.tabs(any)) {
       Project p = t.project();
       if (p.isDisposed() || BranchTitleInfoProvider.home(p)) continue; // not the IDE's own welcome project
       String b = BranchTitleInfoProvider.cachedBranch(p);
-      String st = label(p, noAgent.contains(p));
+      Agent agent = agents.getOrDefault(p, Agent.UNREAD);
+      String st = label(p, agent.none());
       if (DumbService.getInstance(p).isDumb()) st += " idx";
       out.add(new Row(p, b, st, BranchTitleInfoProvider.pr(p).label(), editors(p), terminals(p), BranchTitleInfoProvider.lastActive(p),
-          ProjectTabs.isRelease(b, release), claude.getOrDefault(p, ClaudeSessions.Info.NONE),
+          ProjectTabs.isRelease(b, release), agent.claude(), agent.terminal(),
           p.getBasePath(), p.getName(), false));
     }
     // Hibernated (💤): closed windows whose folder is remembered; their tmux Claude session may still run
@@ -98,7 +108,7 @@ final class ProjectLoad {
       if (openPaths.contains(path)) continue;
       String st = ClaudeSessions.dashboardStatus(path);
       out.add(new Row(null, BranchTitleInfoProvider.cachedBranch(path), "💤" + (st == null ? "" : " " + label(st, false, false)), "", 0, 0, 0, false,
-          ClaudeSessions.Info.NONE, path, Hibernate.name(path), true));
+          ClaudeSessions.Info.NONE, AgentTerminal.NONE, path, Hibernate.name(path), true));
     }
     return out;
   }
@@ -206,8 +216,7 @@ final class ProjectLoad {
     };
     private final Timer timer, order;
     private List<Row> rows = List.of();
-    private Map<Project, ClaudeSessions.Info> claude = new HashMap<>();
-    private Set<Project> noAgent = Set.of(); // from the last background read; empty until then
+    private Map<Project, Agent> agents = Map.of(); // from the last background read; empty until then
     private String limits = "";
     private boolean reading;
 
@@ -345,7 +354,7 @@ final class ProjectLoad {
 
     private void refresh() {
       if (project.isDisposed()) return;
-      show(rows(project, claude, noAgent));
+      show(rows(project, agents));
       if (reading) return;
       // Transcripts and tmux are read off the EDT, then merged in on the next paint
       reading = true;
@@ -354,19 +363,13 @@ final class ProjectLoad {
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
         // `reading` must be cleared even when a read throws, or the panel never refreshes again
         try {
-          List<String[]> panes = ClaudeSessions.panes();
-          Map<Project, ClaudeSessions.Info> next = new HashMap<>();
-          paths.forEach((p, path) -> next.put(p, ClaudeSessions.info(path, panes)));
-          Set<Project> nextNoAgent = new HashSet<>();
-          paths.forEach((p, path) -> {
-            if (ClaudeSessions.noAgent(path, panes)) nextNoAgent.add(p);
-          });
+          Map<Project, Agent> next = new HashMap<>();
+          paths.forEach((p, path) -> next.put(p, Agent.read(path)));
           String nextLimits = ClaudeSessions.rateLimits();
           ApplicationManager.getApplication().invokeLater(() -> {
-            claude = next;
-            noAgent = nextNoAgent;
+            agents = next;
             limits = nextLimits;
-            if (!project.isDisposed()) show(rows(project, claude, noAgent));
+            if (!project.isDisposed()) show(rows(project, agents));
           });
         } finally {
           ApplicationManager.getApplication().invokeLater(() -> reading = false);
@@ -405,7 +408,7 @@ final class ProjectLoad {
       if (s.isEmpty()) return;
       Project p = s.get(0);
       String path = p.getBasePath(), branch = BranchTitleInfoProvider.cachedBranch(p), name = p.getName();
-      ClaudeSessions.Info c = claude.getOrDefault(p, ClaudeSessions.Info.NONE);
+      ClaudeSessions.Info c = agents.getOrDefault(p, Agent.UNREAD).claude();
       if (path == null) return;
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
         StringBuilder b = new StringBuilder("Continue the work below. Read the changed files before editing.\n\n");
@@ -525,40 +528,40 @@ final class ProjectLoad {
       // Nothing selected: this window's own project
       if (picked.isEmpty()) for (Row r : rows) if (r.project() == project) picked.add(r);
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
-        List<String[]> all = ClaudeSessions.panes();
-        List<String> names = new ArrayList<>(), panes = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        List<AgentTerminal> terminals = new ArrayList<>();
         for (Row r : picked) {
-          String pane = r.path() == null ? "" : ClaudeSessions.pane(ClaudeSessions.variants(r.path()), all);
-          if (pane.isEmpty()) pane = r.claude().pane();
-          if (pane.isEmpty()) continue;
+          AgentTerminal t = AgentTerminal.at(r.path());
+          if (!t.exists()) t = r.terminal();
+          if (!t.exists()) continue;
           names.add(r.name());
-          panes.add(pane);
+          terminals.add(t);
         }
-        ApplicationManager.getApplication().invokeLater(() -> confirmCompact(names, panes));
+        ApplicationManager.getApplication().invokeLater(() -> confirmCompact(names, terminals));
       });
     }
 
-    private void confirmCompact(List<String> names, List<String> panes) {
+    private void confirmCompact(List<String> names, List<AgentTerminal> terminals) {
       if (project.isDisposed()) return;
-      if (panes.isEmpty()) {
+      if (terminals.isEmpty()) {
         Messages.showInfoMessage(project, "No selected (or current) tab has a Claude Code session in tmux.", "/compact");
         return;
       }
       if (Messages.showYesNoDialog(project, "Send /compact to " + String.join(", ", names) + "?", "/compact", null) != Messages.YES) return;
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
         List<String> failed = new ArrayList<>();
-        for (int i = 0; i < panes.size(); i++) if (!ClaudeSessions.compact(panes.get(i))) failed.add(names.get(i));
+        for (int i = 0; i < terminals.size(); i++) if (terminals.get(i).type("/compact") != AgentTerminal.Result.SENT) failed.add(names.get(i));
         if (!failed.isEmpty()) ApplicationManager.getApplication().invokeLater(() ->
             Messages.showErrorDialog(project, "Not sent, the input box is not on the screen (a question is open?) or tmux failed: " + String.join(", ", failed), "/compact"));
       });
     }
 
     // "opus-5-5 273k ▣": model, context of the last turn, ▣ when a tmux pane runs it (so /compact can reach it)
-    private static String claude(ClaudeSessions.Info c) {
+    private static String claude(ClaudeSessions.Info c, AgentTerminal t) {
       String s = (ClaudeSessions.shortModel(c.model()) + " " + ClaudeSessions.tokens(c.context())).trim();
       int k = com.intellij.openapi.options.advanced.AdvancedSettings.getInt("branch.tab.compact.threshold");
       if (k > 0 && c.context() >= k * 1000L) s += " ⚠"; // past the /compact threshold
-      return c.pane().isEmpty() ? s : (s + " ▣").trim();
+      return t.exists() ? (s + " ▣").trim() : s;
     }
 
     @Override public void dispose() {
@@ -587,7 +590,7 @@ final class ProjectLoad {
           case 2 -> x.branch();
           case 3 -> x.status();
           case 4 -> x.pr();
-          case 5 -> claude(x.claude());
+          case 5 -> claude(x.claude(), x.terminal());
           case 6 -> x.claude().in() + x.claude().out() == 0 ? ""
               : ClaudeSessions.tokens(x.claude().in()) + "/" + ClaudeSessions.tokens(x.claude().out());
           case 7 -> x.asleep() ? "" : x.editors() + "/" + x.terminals();

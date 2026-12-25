@@ -50,8 +50,7 @@ final class BaseSync {
       case SKIPPED -> { if (manual) notify(p, r.text(), NotificationType.INFORMATION); }
       case ERROR -> notify(p, r.text(), NotificationType.WARNING);
       case CONFLICT -> {
-        String pane = ClaudeSessions.info(dir, ClaudeSessions.panes()).pane();
-        boolean sent = !pane.isEmpty() && ClaudeSessions.send(pane, r.text());
+        boolean sent = AgentTerminal.at(dir).type(r.text()) == AgentTerminal.Result.SENT;
         notify(p, sent ? "Merge conflict sent to the agent" : "Merge conflict, not sent (no agent in tmux, or its input box is not on the screen): resolve it in " + dir,
             NotificationType.WARNING);
       }

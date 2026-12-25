@@ -190,7 +190,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     int k = AdvancedSettings.getInt("branch.tab.compact.threshold");
     if (k <= 0 || p.getBasePath() == null) return;
     ApplicationManager.getApplication().executeOnPooledThread(() -> {
-      long ctx = ClaudeSessions.info(p.getBasePath(), List.of()).context();
+      long ctx = ClaudeSessions.info(p.getBasePath()).context();
       if (ctx < k * 1000L) { s.compactHinted = false; return; }
       if (s.compactHinted || !"✓".equals(st) || !AdvancedSettings.getBoolean("branch.tab.notify")) return;
       s.compactHinted = true;

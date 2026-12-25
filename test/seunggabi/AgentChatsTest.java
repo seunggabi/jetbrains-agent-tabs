@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AgentChatsTest {
@@ -41,48 +40,9 @@ class AgentChatsTest {
         new ClaudeSessions.Msg("agent", "했습니다"), new ClaudeSessions.Msg("user", "이미지와 함께")), ClaudeSessions.messages(jsonl));
   }
 
-  private static final String RULE = "─".repeat(110);
-
-  // Screens of Claude Code 2.1.358
-  private static final String INPUT = RULE + "\n❯ Try \"create a util logging.py that…\"\n" + RULE + "\n  ⏸ manual mode on · ← for agents";
-  private static final String TRUST = RULE + """
-
-       Trust this folder?
-       ❯ No, exit
-         Yes, I trust this folder
-       enter to confirm · esc to cancel""";
-  private static final String PERMISSION = "❯ do 1. this 2. that\n 1. a list in the talk\n" + RULE + """
-
-       Bash command
-       chmod 640 a.txt
-       Do you want to proceed?
-       ❯ 1. Yes
-         2. Yes, and don’t ask again for: chmod 640 *
-         3. Yes, and switch to auto mode · auto mode handles these prompts for you
-         4. No
-       tab to amend · ctrl+x r to report unwanted prompt · esc to cancel""";
-
-  @Test void typesOnlyIntoTheInputBox() {
-    assertTrue(ClaudeSessions.ready(INPUT));
-    assertTrue(ClaudeSessions.ready("talk about: esc to cancel\n" + INPUT));
-    assertTrue(ClaudeSessions.ready(RULE + "\n❯ two\n  lines\n" + RULE + "\n hud 1\n hud 2\n hud 3"));
-    for (String s : List.of(TRUST, PERMISSION, INPUT + "\n" + PERMISSION, "$ ls", "")) assertFalse(ClaudeSessions.ready(s), s);
-  }
-
-  @Test void openQuestionOffersItsOwnAnswers() {
-    assertEquals(List.of("1", "2", "3", "4"), ClaudeSessions.options(PERMISSION));
-    assertEquals(List.of(), ClaudeSessions.options(TRUST), "no numbers: arrows and Enter");
-    assertTrue(ClaudeSessions.asks(TRUST));
-    assertTrue(ClaudeSessions.asks(PERMISSION));
-    assertFalse(ClaudeSessions.asks("talk about: esc to cancel\n" + INPUT));
-    assertFalse(ClaudeSessions.asks(""));
-    assertEquals("menu", ChatRoom.card("🔴 waiting", TRUST));
+  @Test void inputFollowsTheState() {
+    assertEquals("menu", ChatRoom.card("🔴 waiting", "Trust this folder?"));
     assertEquals("text", ChatRoom.card("🔴 waiting", ""));
     assertEquals("start", ChatRoom.card("⚪ no agent", ""));
-  }
-
-  @Test void trailingSemicolonIsNotATmuxSeparator() {
-    assertEquals("a; b\\;", ClaudeSessions.literal("a; b;"));
-    assertEquals("a; b", ClaudeSessions.literal("a; b"));
   }
 }

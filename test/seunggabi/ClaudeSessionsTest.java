@@ -219,24 +219,4 @@ class ClaudeSessionsTest {
     ClaudeSessions.totals(f, t, 1000);
     assertEquals(9, t.in, "the first line of the new file is not dropped as the tail of the old long line");
   }
-
-  @Test void noTmuxFolderMeansNoServer(@TempDir Path dir) throws Exception {
-    assertFalse(ClaudeSessions.serverMayRun(dir.toString(), 501), "no tmux-<uid> folder: skip the spawn");
-    Files.createDirectory(dir.resolve("tmux-501"));
-    assertTrue(ClaudeSessions.serverMayRun(dir.toString(), 501));
-    assertFalse(ClaudeSessions.serverMayRun(dir.toString(), 502), "another user's server is not ours");
-  }
-
-  @Test void panelsShareOnePaneRead() {
-    assertSame(ClaudeSessions.panes(), ClaudeSessions.panes(), "a second panel within 2.5 s reuses the list, no new tmux");
-  }
-
-  @Test void paneIsInTheFolderElseTheOnlyOneBelow() {
-    java.util.List<String[]> panes = java.util.List.of(
-        new String[]{"%1", "/w/h/airflow/batch", "2.1.347"}, new String[]{"%2", "/w/h", "zsh"}, new String[]{"%3", "/w/a", "2.1.347"});
-    assertEquals("%3", ClaudeSessions.pane(java.util.Set.of("/w/a"), panes));
-    assertEquals("%1", ClaudeSessions.pane(java.util.Set.of("/w/h"), panes), "agent in a subfolder, the folder's own pane is a shell");
-    assertEquals("", ClaudeSessions.pane(java.util.Set.of("/w"), panes), "two below: ambiguous");
-    assertEquals("", ClaudeSessions.pane(java.util.Set.of("/w/ha"), panes), "a sibling with the same prefix is not below");
-  }
 }
