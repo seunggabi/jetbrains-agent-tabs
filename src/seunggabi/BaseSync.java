@@ -52,7 +52,7 @@ final class BaseSync {
       case CONFLICT -> {
         String pane = ClaudeSessions.info(dir, ClaudeSessions.panes()).pane();
         boolean sent = !pane.isEmpty() && ClaudeSessions.send(pane, r.text());
-        notify(p, sent ? "Merge conflict sent to the agent" : "Merge conflict, no agent session in tmux: resolve it in " + dir,
+        notify(p, sent ? "Merge conflict sent to the agent" : "Merge conflict, not sent (no agent in tmux, or its input box is not on the screen): resolve it in " + dir,
             NotificationType.WARNING);
       }
     }

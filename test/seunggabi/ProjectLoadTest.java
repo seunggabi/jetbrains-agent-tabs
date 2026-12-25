@@ -26,8 +26,21 @@ class ProjectLoadTest {
     assertFalse(ClaudeSessions.noAgent(null, panes));
   }
 
+  @Test void lastUsedButtonMovesToTheFront() {
+    assertEquals(List.of("Wake", "Go", "Me"), ProjectLoad.recent(List.of("Wake"), List.of("Go", "Wake", "Me")));
+    assertEquals(List.of("Go", "Me"), ProjectLoad.recent(List.of(), List.of("Go", "Me")));
+  }
+
+  @Test void buttonsFollowTheRecentOrder() {
+    javax.swing.JPanel p = new javax.swing.JPanel();
+    for (String t : List.of("Go", "Me", "Chats", "Wake")) p.add(new javax.swing.JButton(t));
+    ProjectLoad.Panel.reorder(p, List.of("Wake", "gone in this version", "Chats"));
+    assertEquals(List.of("Wake", "Chats", "Go", "Me"),
+        java.util.Arrays.stream(p.getComponents()).map(c -> ((javax.swing.JButton) c).getText()).toList());
+  }
+
   @Test void countsSkipEmptyStates() {
-    assertEquals("🔴 1  🟢 2  ⚪ 1", ProjectLoad.counts(List.of("🟢 idle", "🔴 waiting 3m", "🟢 idle idx", "⚪ no agent")));
-    assertEquals("", ProjectLoad.counts(List.of()));
+    assertEquals(List.of("🔴 1", "🟢 2", "⚪ 1"), ProjectLoad.counts(List.of("🟢 idle", "🔴 waiting 3m", "🟢 idle idx", "⚪ no agent")));
+    assertEquals(List.of(), ProjectLoad.counts(List.of()));
   }
 }
