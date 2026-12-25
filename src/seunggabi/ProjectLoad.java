@@ -21,6 +21,7 @@ import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
 
+import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -28,12 +29,15 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
+import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.Timer;
 import javax.swing.table.AbstractTableModel;
 import com.intellij.util.ui.WrapLayout;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -72,7 +76,7 @@ final class ProjectLoad {
   }
 
   /** EDT: what the IDE knows; Claude info is merged in from the last background read. */
-  static List<Row> rows(Project any, Map<Project, ClaudeSessions.Info> claude) {
+  static List<Row> rows(Project any, Map<Project, ClaudeSessions.Info> claude, Set<Project> noAgent) {
     Pattern release = ProjectTabs.releasePattern();
     List<Row> out = new ArrayList<>();
     for (ProjectTabs.Tab t : ProjectTabs.tabs(any)) {
@@ -81,7 +85,8 @@ final class ProjectLoad {
       String b = BranchTitleInfoProvider.cachedBranch(p);
       String st = BranchTitleInfoProvider.status(p);
       long waiting = "❓".equals(st) ? BranchTitleInfoProvider.waitingSince(p) : 0;
-      if (waiting > 0) st += " " + ClaudeSessions.duration((System.currentTimeMillis() - waiting) / 1000); // ❓ 3m
+      st = label(st, BranchTitleInfoProvider.unseen(p), noAgent.contains(p));
+      if (waiting > 0) st += " " + ClaudeSessions.duration((System.currentTimeMillis() - waiting) / 1000); // 🔴 waiting 3m
       if (DumbService.getInstance(p).isDumb()) st += " idx";
       out.add(new Row(p, b, st, BranchTitleInfoProvider.pr(p).label(), editors(p), terminals(p), BranchTitleInfoProvider.lastActive(p),
           ProjectTabs.isRelease(b, release), claude.getOrDefault(p, ClaudeSessions.Info.NONE),
@@ -93,10 +98,29 @@ final class ProjectLoad {
     for (String path : Hibernate.hibernated()) {
       if (openPaths.contains(path)) continue;
       String st = ClaudeSessions.dashboardStatus(path);
-      out.add(new Row(null, BranchTitleInfoProvider.cachedBranch(path), "💤" + (st == null ? "" : " " + st), "", 0, 0, 0, false,
+      out.add(new Row(null, BranchTitleInfoProvider.cachedBranch(path), "💤" + (st == null ? "" : " " + label(st, false, false)), "", 0, 0, 0, false,
           ClaudeSessions.Info.NONE, path, Hibernate.name(path), true));
     }
     return out;
+  }
+
+  /** Panel text of a ❓ / ⏳ / ✓ status; a finish not looked at yet (● in the title) is told apart from idle. */
+  static String label(String status, boolean unseen, boolean noAgent) {
+    return switch (status) {
+      case "❓" -> "🔴 waiting";
+      case "⏳" -> "🟡 working";
+      default -> unseen ? "🔵 done" : noAgent ? "⚪ no agent" : "🟢 idle";
+    };
+  }
+
+  /** "🔴 1  🟡 2": how many open tabs are in each state, states without a tab left out. */
+  static String counts(List<String> labels) {
+    List<String> out = new ArrayList<>();
+    for (String icon : List.of("🔴", "🟡", "🔵", "🟢", "⚪")) {
+      long n = labels.stream().filter(l -> l.startsWith(icon)).count();
+      if (n > 0) out.add(icon + " " + n);
+    }
+    return String.join("  ", out);
   }
 
   static String heap() {
@@ -143,22 +167,30 @@ final class ProjectLoad {
       }
       Panel panel = new Panel(project, tw);
       Content c = ContentFactory.getInstance().createContent(panel.root, "", false);
+      c.setPreferredFocusableComponent(panel.table); // Cmd+0, arrows, Enter
       tw.getContentManager().addContent(c);
       Disposer.register(c, panel);
     }
   }
 
   static final class Panel implements Disposable {
-    private static final String[] COLUMNS = {"#", "Project", "Branch", "", "PR", "Claude", "In/Out", "E/T", "Seen"};
+    private static final String[] COLUMNS = {"#", "Project", "Branch", "Status", "PR", "Claude", "In/Out", "E/T", "Seen"};
     final JComponent root;
     private final Project project;
     private final ToolWindow tw;
     private final JLabel heapLabel = new JLabel();
     private final Model model = new Model();
-    private final JTable table = new JTable(model);
+    private final JTable table = new JTable(model) {
+      @Override public String getToolTipText(MouseEvent ev) { // full text of a cut-off cell
+        int r = rowAtPoint(ev.getPoint()), c = columnAtPoint(ev.getPoint());
+        String s = r < 0 || c < 0 ? "" : String.valueOf(getValueAt(r, c));
+        return s.isEmpty() ? null : s;
+      }
+    };
     private final Timer timer;
     private List<Row> rows = List.of();
     private Map<Project, ClaudeSessions.Info> claude = new HashMap<>();
+    private Set<Project> noAgent = Set.of(); // from the last background read; empty until then
     private String limits = "";
     private boolean reading;
 
@@ -167,7 +199,7 @@ final class ProjectLoad {
       this.tw = tw;
       table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
       table.setAutoCreateRowSorter(false);
-      int[] widths = {24, 0, 0, 64, 80, 0, 0, 44, 40};
+      int[] widths = {24, 0, 0, 130, 80, 0, 0, 44, 40};
       for (int i = 0; i < widths.length; i++) if (widths[i] > 0) table.getColumnModel().getColumn(i).setMaxWidth(widths[i]);
       table.addMouseListener(new MouseAdapter() {
         @Override public void mouseClicked(MouseEvent ev) {
@@ -175,9 +207,18 @@ final class ProjectLoad {
           if (ev.getClickCount() == 2 && r >= 0 && r < rows.size()) open(rows.get(r));
         }
       });
+      // Enter opens the selected row; Swing's default only moves the selection down
+      table.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "openRow");
+      table.getActionMap().put("openRow", new AbstractAction() {
+        @Override public void actionPerformed(ActionEvent e) {
+          go();
+        }
+      });
       // Wraps in a narrow side panel instead of hiding buttons
       JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 2));
       buttons.add(button("Go", this::go));
+      buttons.add(button("👉 Me", this::selectMe));
+      buttons.add(button("Select Release", this::selectRelease));
       buttons.add(button("Re-sort", () -> {
         ProjectTabs.resort();
         refresh();
@@ -188,7 +229,6 @@ final class ProjectLoad {
       buttons.add(button("Copy Handoff", this::copyHandoff));
       buttons.add(button("Close Editors", this::closeEditors));
       buttons.add(button("Close Terminals", this::closeTerminals));
-      buttons.add(button("Select Release", this::selectRelease));
       buttons.add(button("Hibernate", this::hibernate));
       buttons.add(button("Wake", this::wake));
       JPanel top = new JPanel();
@@ -198,7 +238,7 @@ final class ProjectLoad {
       JPanel p = new JPanel(new BorderLayout(0, 4));
       p.add(top, BorderLayout.NORTH);
       p.add(new JScrollPane(table), BorderLayout.CENTER);
-      JLabel hint = new JLabel("Double-click: open tab or wake 💤 · Close Editors and Hibernate keep terminals' tmux sessions and agents running · Close Terminals closes only idle shells");
+      JLabel hint = new JLabel("Double-click or Enter: open tab or wake 💤 · Close Editors and Hibernate keep terminals' tmux sessions and agents running · Close Terminals closes only idle shells");
       hint.setEnabled(false);
       p.add(hint, BorderLayout.SOUTH);
       root = p;
@@ -251,7 +291,7 @@ final class ProjectLoad {
 
     private void refresh() {
       if (project.isDisposed()) return;
-      show(rows(project, claude));
+      show(rows(project, claude, noAgent));
       if (reading) return;
       // Transcripts and tmux are read off the EDT, then merged in on the next paint
       reading = true;
@@ -263,11 +303,16 @@ final class ProjectLoad {
           List<String[]> panes = ClaudeSessions.panes();
           Map<Project, ClaudeSessions.Info> next = new HashMap<>();
           paths.forEach((p, path) -> next.put(p, ClaudeSessions.info(path, panes)));
+          Set<Project> nextNoAgent = new HashSet<>();
+          paths.forEach((p, path) -> {
+            if (ClaudeSessions.noAgent(path, panes)) nextNoAgent.add(p);
+          });
           String nextLimits = ClaudeSessions.rateLimits();
           ApplicationManager.getApplication().invokeLater(() -> {
             claude = next;
+            noAgent = nextNoAgent;
             limits = nextLimits;
-            if (!project.isDisposed()) show(rows(project, claude));
+            if (!project.isDisposed()) show(rows(project, claude, noAgent));
           });
         } finally {
           ApplicationManager.getApplication().invokeLater(() -> reading = false);
@@ -280,7 +325,8 @@ final class ProjectLoad {
       Set<Object> keep = new HashSet<>();
       for (Row r : selectedRows()) keep.add(r.key());
       rows = next;
-      heapLabel.setText(limits.isEmpty() ? heap() : heap() + "  ·  " + limits);
+      String counts = counts(rows.stream().filter(r -> !r.asleep()).map(Row::status).toList());
+      heapLabel.setText((counts.isEmpty() ? "" : counts + "  ·  ") + heap() + (limits.isEmpty() ? "" : "  ·  " + limits));
       model.fireTableDataChanged();
       for (int i = 0; i < rows.size(); i++) if (keep.contains(rows.get(i).key())) table.addRowSelectionInterval(i, i);
     }
@@ -351,6 +397,14 @@ final class ProjectLoad {
       cmd.addAll(List.of(args));
       String out = Procs.output(new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD), 5);
       return out == null ? "" : out;
+    }
+
+    private void selectMe() {
+      table.clearSelection();
+      for (int i = 0; i < rows.size(); i++) if (rows.get(i).project() == project) {
+        table.addRowSelectionInterval(i, i);
+        table.scrollRectToVisible(table.getCellRect(i, 0, true));
+      }
     }
 
     private void selectRelease() {
@@ -445,7 +499,7 @@ final class ProjectLoad {
         Row x = rows.get(r);
         return switch (c) {
           case 0 -> r + 1;
-          case 1 -> x.name() + (x.project() == project ? " ◀" : "");
+          case 1 -> (x.project() == project ? "👉 " : "") + x.name();
           case 2 -> x.branch();
           case 3 -> x.status();
           case 4 -> x.pr();
