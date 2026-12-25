@@ -25,6 +25,9 @@ jobs:
         with:
           path: .junit
           key: junit-${{ hashFiles('build.sh') }}
+      # AgentTerminalTest types into a real tmux; without it those tests are skipped
+      - name: Install tmux
+        run: sudo apt-get install -y --no-install-recommends tmux
       - name: Build and test
         run: |
           export IDE="$HOME/ide" JAVAC="$JAVA_HOME/bin/javac"

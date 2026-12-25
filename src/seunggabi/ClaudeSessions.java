@@ -17,12 +17,12 @@ import java.util.stream.Stream;
 
 /**
  * Claude Code sessions per project, read from outside: the newest transcript under ~/.claude/projects/&lt;slug&gt; gives the
- * model and the context size of the last turn; a tmux pane whose current path is the project runs the session.
+ * model and the context size of the last turn. The tmux side, reading and typing, is {@link AgentTerminal}.
  * Called off the EDT.
  */
 final class ClaudeSessions {
-  record Info(String model, long context, String pane, long in, long out) {
-    static final Info NONE = new Info("", 0, "", 0, 0);
+  record Info(String model, long context, long in, long out) {
+    static final Info NONE = new Info("", 0, 0, 0);
   }
 
   /** Running totals per transcript, read on from the last offset; requestId dedupes a response split over lines. */
@@ -44,43 +44,9 @@ final class ClaudeSessions {
   private static final Pattern INPUT = Pattern.compile("\"input_tokens\":(\\d+)");
   private static final Pattern CACHE_CREATE = Pattern.compile("\"cache_creation_input_tokens\":(\\d+)");
   private static final Pattern CACHE_READ = Pattern.compile("\"cache_read_input_tokens\":(\\d+)");
-  private static final Set<String> SHELLS = Set.of("zsh", "-zsh", "bash", "-bash", "sh", "fish", "tmux");
   private static final int TAIL = 512 * 1024;
 
   private ClaudeSessions() {}
-
-  /** tmux panes as {id, current path, command}; empty when tmux is not running or not installed. */
-  private static volatile List<String[]> panesCache;
-  private static volatile long panesAt;
-
-  /**
-   * Every open project's Project Tabs panel asks every 3 s and they all want the same list: one tmux spawn serves them
-   * for 2.5 s instead of one per window (a fork from a multi-GB IDE is not free).
-   */
-  static List<String[]> panes() {
-    List<String[]> c = panesCache;
-    long now = System.nanoTime();
-    if (c != null && now - panesAt < 2_500_000_000L) return c;
-    List<String[]> out = java.util.Collections.unmodifiableList(readPanes());
-    panesCache = out;
-    panesAt = now;
-    return out;
-  }
-
-  // -u (all tmux calls): an IDE started from Finder has no LANG, and tmux then prints every tab in -F output as "_", so nothing parses
-  private static List<String[]> readPanes() {
-    List<String[]> out = new ArrayList<>();
-    String tmux = tmux();
-    if (tmux == null || !serverMayRun(System.getenv("TMUX_TMPDIR"))) return out;
-    String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-panes", "-a", "-F", "#{pane_id}\t#{pane_current_path}\t#{pane_current_command}")
-        .redirectErrorStream(true), 3);
-    if (text == null) return out;
-    for (String line : text.split("\n")) {
-      String[] f = line.split("\t", 3);
-      if (f.length == 3) out.add(f);
-    }
-    return out;
-  }
 
   /** A session's claude-dashboard state and the epoch second it entered it (0 when not given). */
   record DashState(String state, long since) {}
@@ -90,12 +56,9 @@ final class ClaudeSessions {
 
   /** Re-reads every tmux session's @claude_state; run every 2 s off the EDT. */
   static void refreshStates() {
-    String tmux = tmux();
-    if (tmux == null) return;
-    if (!serverMayRun(System.getenv("TMUX_TMPDIR"))) { states = java.util.Map.of(); return; } // no spawn every 2 s without tmux
     // a throw out of a scheduleWithFixedDelay task cancels every later run, and the marks would stop updating for good
     try {
-      String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-sessions", "-F", "#{session_path}\t#{@claude_state}").redirectErrorStream(true), 3);
+      String text = AgentTerminal.tmux("list-sessions", "-F", "#{session_path}\t#{@claude_state}");
       states = text == null ? java.util.Map.of() : parseSessions(text);
     } catch (RuntimeException e) {
       states = java.util.Map.of();
@@ -163,9 +126,8 @@ final class ClaudeSessions {
    * `tmux list-sessions`, off the EDT. False without tmux or on any error.
    */
   static boolean sessionExists(String basePath) {
-    String tmux = tmux();
-    if (tmux == null || basePath == null) return false;
-    String text = Procs.output(new ProcessBuilder(tmux, "-u", "list-sessions", "-F", "#{session_name}\t#{session_path}").redirectErrorStream(true), 3);
+    if (basePath == null) return false;
+    String text = AgentTerminal.tmux("list-sessions", "-F", "#{session_name}\t#{session_path}");
     if (text == null) return false;
     try {
       return hasSession(text, variants(basePath));
@@ -243,12 +205,10 @@ final class ClaudeSessions {
     return sec / 86400 + "d" + (sec % 86400 / 3600 > 0 ? sec % 86400 / 3600 + "h" : "");
   }
 
-  static Info info(String basePath, List<String[]> panes) {
+  static Info info(String basePath) {
     if (basePath == null) return Info.NONE;
-    Set<String> paths = variants(basePath);
-    String pane = pane(paths, panes);
-    Optional<Path> transcript = transcript(paths);
-    if (transcript.isEmpty()) return new Info("", 0, pane, 0, 0);
+    Optional<Path> transcript = transcript(variants(basePath));
+    if (transcript.isEmpty()) return Info.NONE;
     Totals t = totals(transcript.get());
     Info last;
     long in, out;
@@ -258,53 +218,14 @@ final class ClaudeSessions {
       out = t.out;
     }
     if (last == null) last = turn(lastUsage(transcript.get()));
-    return new Info(last.model(), last.context(), pane, in, out);
-  }
-
-  /**
-   * The pane running the agent: one in the project folder, else the only one below it (the agent was started in a
-   * subfolder). Several below and none in the folder is ambiguous: "" rather than /compact in the wrong session.
-   */
-  static String pane(Set<String> paths, List<String[]> panes) {
-    String below = "";
-    int n = 0;
-    for (String[] f : panes) {
-      if (SHELLS.contains(f[2])) continue;
-      if (paths.contains(f[1])) return f[0];
-      for (String p : paths) {
-        if (below(f[1], p)) {
-          below = f[0];
-          n++;
-          break;
-        }
-      }
-    }
-    return n == 1 ? below : "";
-  }
-
-  private static boolean below(String path, String folder) {
-    return path.startsWith(folder.endsWith("/") ? folder : folder + "/");
-  }
-
-  /**
-   * No tmux pane in or below the folder runs anything but a shell. False without any pane: agents may run elsewhere.
-   * shortcut: an agent outside tmux is not seen while other panes exist, check terminal processes if that matters.
-   */
-  static boolean noAgent(String basePath, List<String[]> panes) {
-    if (basePath == null || panes.isEmpty()) return false;
-    Set<String> paths = variants(basePath);
-    for (String[] f : panes) {
-      if (SHELLS.contains(f[2])) continue;
-      for (String p : paths) if (f[1].equals(p) || below(f[1], p)) return false;
-    }
-    return true;
+    return new Info(last.model(), last.context(), in, out);
   }
 
   /** Model and context of an assistant usage line; nothing for null. */
   private static Info turn(String line) {
     if (line == null) return Info.NONE;
     Matcher m = MODEL.matcher(line);
-    return new Info(m.find() ? m.group(1) : "", num(INPUT, line) + num(CACHE_CREATE, line) + num(CACHE_READ, line), "", 0, 0);
+    return new Info(m.find() ? m.group(1) : "", num(INPUT, line) + num(CACHE_CREATE, line) + num(CACHE_READ, line), 0, 0);
   }
 
   // in = new input (input + cache writes); cache reads are re-sent context and would dwarf it
@@ -469,106 +390,12 @@ final class ClaudeSessions {
     return b.toString();
   }
 
-  static boolean compact(String pane) {
-    return send(pane, "/compact");
-  }
-
-  /**
-   * Types one line and Enter into the pane, only while Claude Code's input box is on its screen: checked before the text
-   * and again right before Enter, as a question may open in between and Enter would pick its highlighted answer.
-   */
-  static boolean send(String pane, String text) {
-    String tmux = tmux();
-    if (tmux == null || pane.isEmpty() || !ready(screen(pane))) return false;
-    if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", "--", literal(text)), 3) == null) return false;
-    try {
-      Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      return false;
-    }
-    if (!ready(screen(pane))) return false;
-    return Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "Enter"), 3) != null;
-  }
-
-  /** tmux takes an argument's trailing ";" as its own command separator. */
-  static String literal(String text) {
-    return text.endsWith(";") ? text.substring(0, text.length() - 1) + "\\;" : text;
-  }
-
-  /** Presses one key (1, 2, Escape, ...) in the pane, without Enter. */
-  static boolean key(String pane, String key) {
-    String tmux = tmux();
-    return tmux != null && !pane.isEmpty() && Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, key), 3) != null;
-  }
-
-  /** The non-empty lines on the pane's screen, all of them: what is approved must not be cut off. "" when it cannot be read. */
-  static String screen(String pane) {
-    String tmux = tmux();
-    String s = tmux == null || pane.isEmpty() ? null : Procs.output(new ProcessBuilder(tmux, "-u", "capture-pane", "-p", "-t", pane), 3);
-    if (s == null) return "";
-    return String.join("\n", s.lines().filter(x -> !x.isBlank()).map(String::stripTrailing).toList());
-  }
-
-  private static final Pattern INPUT_BOX = Pattern.compile("(?m)^─{10,}.*\\n❯.*\\n(?:(?!─{10}).*\\n){0,60}?─{10,}.*((?:\\n.*){0,8})\\z");
-  private static final Pattern ASKS = Pattern.compile("(?i)esc to cancel|enter to confirm");
-  private static final Pattern OPTION = Pattern.compile("(?m)^[│\\s]*(?:❯\\s*)?(\\d)\\.\\s");
-
-  /**
-   * Claude Code's input box is at the bottom of the screen, so typed text goes there. Anything else (a permission, a
-   * question with or without numbers, a full-screen view) is not typed into: Enter would pick the highlighted answer.
-   */
-  static boolean ready(String screen) {
-    Matcher m = INPUT_BOX.matcher(screen);
-    return m.find() && !ASKS.matcher(m.group(1)).find();
-  }
-
-  /** A question is open and the agent stands still until it is answered. */
-  static boolean asks(String screen) {
-    return !ready(screen) && ASKS.matcher(screen.substring(screen.lastIndexOf('\n') + 1)).find();
-  }
-
-  /** The numbers the open question offers: the last run that starts at 1, so a list in the text above does not count. */
-  static List<String> options(String screen) {
-    List<String> out = new ArrayList<>();
-    Matcher m = OPTION.matcher(screen);
-    while (m.find()) {
-      if (m.group(1).equals("1")) out.clear();
-      if (Integer.parseInt(m.group(1)) == out.size() + 1) out.add(m.group(1));
-    }
-    return out;
-  }
-
   static String shortModel(String m) {
     return m.startsWith("claude-") ? m.substring(7) : m;
   }
 
   static String tokens(long n) {
     return n == 0 ? "" : n < 1000 ? String.valueOf(n) : (n + 500) / 1000 + "k";
-  }
-
-  // An IDE started from Finder has no Homebrew PATH. None on Windows: tmux runs only inside WSL there
-  /**
-   * False only when no tmux server can be running: tmux makes $TMUX_TMPDIR (or /tmp)/tmux-&lt;uid&gt; for any server, any
-   * socket name. The folder outlives a stopped server, so true still means "ask tmux".
-   */
-  static boolean serverMayRun(String tmuxTmpDir) {
-    try {
-      Object uid = Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid");
-      return serverMayRun(tmuxTmpDir, uid);
-    } catch (Exception e) {
-      return true; // unknown: ask tmux as before
-    }
-  }
-
-  static boolean serverMayRun(String tmuxTmpDir, Object uid) {
-    String base = tmuxTmpDir == null || tmuxTmpDir.isBlank() ? "/tmp" : tmuxTmpDir;
-    return Files.isDirectory(Path.of(base, "tmux-" + uid));
-  }
-
-  private static String tmux() {
-    if (com.intellij.openapi.util.SystemInfo.isWindows) return null;
-    return Setup.executable(new String[]{"/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux", Setup.LINUXBREW + "/tmux"});
   }
 
   // /tmp is /private/tmp on macOS; tmux reports the real path

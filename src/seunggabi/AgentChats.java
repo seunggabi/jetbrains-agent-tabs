@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /** "Agent Chats" tool window: the conversations of several project tabs side by side, split like terminal panes. */
 final class AgentChats {
@@ -172,11 +173,10 @@ final class AgentChats {
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
         Map<Project, ChatRoom.View> views = new HashMap<>();
         try {
-          List<String[]> panes = ClaudeSessions.panes();
           paths.forEach((p, path) -> {
-            String screen = ClaudeSessions.screen(pane(path, panes));
+            AgentTerminal.Screen screen = AgentTerminal.at(path).screen();
             views.put(p, new ChatRoom.View(p.getName() + "  " + BranchTitleInfoProvider.cachedBranch(p),
-                ClaudeSessions.noAgent(path, panes) ? "⚪" : "", ClaudeSessions.chat(path), ClaudeSessions.ready(screen) ? "" : screen));
+                AgentTerminal.none(path) ? "⚪" : "", ClaudeSessions.chat(path), screen.ready() ? "" : screen.text()));
           });
         } finally {
           ApplicationManager.getApplication().invokeLater(() -> {
@@ -193,22 +193,18 @@ final class AgentChats {
     // An open question counts as waiting even when no hook reported it (the folder-trust question comes before any hook)
     private static String state(Project p, ChatRoom.View v) {
       String l = ProjectLoad.label(p, !v.label().isEmpty());
-      return ClaudeSessions.asks(v.screen()) && !l.startsWith("🔴") ? ProjectLoad.label("❓", false, false) : l;
-    }
-
-    private static String pane(String path, List<String[]> panes) {
-      return path == null ? "" : ClaudeSessions.pane(ClaudeSessions.variants(path), panes);
+      return new AgentTerminal.Screen(v.screen()).asks() && !l.startsWith("🔴") ? ProjectLoad.label("❓", false, false) : l;
     }
 
     private ChatRoom.Actions actions(Project p) {
       return new ChatRoom.Actions() {
         // The question may have opened since the last refresh: Enter would then pick its highlighted answer
         @Override public void send(String text) {
-          type(p, "Not sent: the input box is not on the screen", ClaudeSessions::ready, pane -> ClaudeSessions.send(pane, text), () -> rooms.get(p).field.setText(""));
+          type(p, "Not sent: the input box is not on the screen (a question is open?)", t -> t.type(text), () -> rooms.get(p).field.setText(""));
         }
 
         @Override public void key(String key, String shown) {
-          type(p, "Not pressed: the screen has changed, look again", shown::equals, pane -> ClaudeSessions.key(pane, key), () -> {});
+          type(p, "Not pressed: the screen has changed, look again", t -> t.press(key, shown), () -> {});
         }
 
         @Override public void go() {
@@ -234,24 +230,27 @@ final class AgentChats {
       };
     }
 
-    /** Runs `act` on the project's pane if its screen, read right before, passes `ok`. */
-    private void type(Project p, String refused, java.util.function.Predicate<String> ok, java.util.function.Predicate<String> act, Runnable done) {
+    /** Runs `act` on the project's agent off the EDT; `refused` is why it did not touch the screen. */
+    private void type(Project p, String refused, Function<AgentTerminal, AgentTerminal.Result> act, Runnable done) {
       ChatRoom room = rooms.get(p);
       String path = p.getBasePath();
       room.field.setEnabled(false); // a second Enter while sending would send it twice
       ApplicationManager.getApplication().executeOnPooledThread(() -> {
-        String error = "Not sent";
+        AgentTerminal.Result r = AgentTerminal.Result.FAILED;
         try {
-          String pane = pane(path, ClaudeSessions.panes());
-          String screen = ClaudeSessions.screen(pane);
-          error = pane.isEmpty() ? "No agent session in tmux" : screen.isEmpty() ? "Cannot read the terminal"
-              : !ok.test(screen) ? refused : act.test(pane) ? "" : "Not sent: a question opened or tmux failed, check the terminal";
+          r = act.apply(AgentTerminal.at(path));
         } finally {
-          String result = error;
+          String note = switch (r) {
+            case SENT -> "";
+            case NO_AGENT -> "No agent session in tmux";
+            case UNREADABLE -> "Cannot read the terminal";
+            case REFUSED -> refused;
+            case FAILED -> "Not sent: tmux failed, check the terminal";
+          };
           ApplicationManager.getApplication().invokeLater(() -> {
             room.field.setEnabled(true);
-            room.note(result);
-            if (result.isEmpty() && rooms.get(p) == room) done.run();
+            room.note(note);
+            if (note.isEmpty() && rooms.get(p) == room) done.run();
             refresh();
           });
         }

@@ -217,7 +217,7 @@ final class ChatRoom extends JPanel {
       var bar = ((JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, question)).getVerticalScrollBar();
       SwingUtilities.invokeLater(() -> bar.setValue(bar.getMaximum())); // after the new size is laid out
     }
-    showKeys(ClaudeSessions.options(v.screen()));
+    showKeys(new AgentTerminal.Screen(v.screen()).options());
     String card = card(label, v.screen());
     if (!card.equals(input.getName())) {
       input.setName(card);
