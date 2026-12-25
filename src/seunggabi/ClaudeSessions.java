@@ -473,10 +473,15 @@ final class ClaudeSessions {
     return send(pane, "/compact");
   }
 
-  /** Types one line and Enter into the pane. */
+  /** Types one line and Enter into the pane, unless a question is open there: Enter would pick its highlighted answer. */
   static boolean send(String pane, String text) {
+    return send(pane, text, s -> !asks(s));
+  }
+
+  /** `ok` sees the screen before the text and again right before Enter: a question may open in between. */
+  static boolean send(String pane, String text, java.util.function.Predicate<String> ok) {
     String tmux = tmux();
-    if (tmux == null || pane.isEmpty()) return false;
+    if (tmux == null || pane.isEmpty() || !ok.test(screen(pane))) return false;
     if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", "--", literal(text)), 3) == null) return false;
     try {
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
@@ -484,6 +489,7 @@ final class ClaudeSessions {
       Thread.currentThread().interrupt();
       return false;
     }
+    if (!ok.test(screen(pane))) return false;
     return Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "Enter"), 3) != null;
   }
 
@@ -498,16 +504,15 @@ final class ClaudeSessions {
     return tmux != null && !pane.isEmpty() && Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, key), 3) != null;
   }
 
-  /** The last non-empty lines on the pane's screen; "" when it cannot be read. */
-  static String screen(String pane, int lines) {
+  /** The non-empty lines on the pane's screen, all of them: what is approved must not be cut off. "" when it cannot be read. */
+  static String screen(String pane) {
     String tmux = tmux();
     String s = tmux == null || pane.isEmpty() ? null : Procs.output(new ProcessBuilder(tmux, "-u", "capture-pane", "-p", "-t", pane), 3);
     if (s == null) return "";
-    List<String> l = s.lines().filter(x -> !x.isBlank()).map(String::stripTrailing).toList();
-    return String.join("\n", l.subList(Math.max(0, l.size() - lines), l.size()));
+    return String.join("\n", s.lines().filter(x -> !x.isBlank()).map(String::stripTrailing).toList());
   }
 
-  private static final Pattern INPUT_BOX = Pattern.compile("(?m)^─{10,}.*\\n❯.*\\n(?:(?!─{10}).*\\n){0,12}?─{10,}.*((?:\\n.*){0,8})\\z");
+  private static final Pattern INPUT_BOX = Pattern.compile("(?m)^─{10,}.*\\n❯.*\\n(?:(?!─{10}).*\\n){0,60}?─{10,}.*((?:\\n.*){0,8})\\z");
   private static final Pattern ASKS = Pattern.compile("(?i)esc to cancel|enter to confirm");
   private static final Pattern OPTION = Pattern.compile("(?m)^[│\\s]*(?:❯\\s*)?(\\d)\\.\\s");
 

@@ -30,7 +30,7 @@ import java.util.List;
 
 /** One conversation in Agent Chats: its messages, a border in the color of its state, and the input that state needs. */
 final class ChatRoom extends JPanel {
-  /** label: ProjectLoad.label; screen: the terminal's last lines while its input box is not there (a question is open), else "". */
+  /** label: ProjectLoad.label; screen: the whole terminal screen while its input box is not there (a question is open), else "". */
   record View(String name, String label, List<ClaudeSessions.Msg> msgs, String screen) {}
 
   /** What the room asks for; the owner knows the project and its tmux pane. */
@@ -102,6 +102,7 @@ final class ChatRoom extends JPanel {
       if (!field.getText().isBlank()) a.send(field.getText().strip());
     });
     question.setEditable(false);
+    question.setLineWrap(true); // a long command must not run out of sight
     ((DefaultCaret) question.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE); // or it scrolls back to the top
     question.setFont(new Font(Font.MONOSPACED, Font.PLAIN, log.getFont().getSize()));
     actions = a;

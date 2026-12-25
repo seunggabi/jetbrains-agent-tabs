@@ -32,7 +32,6 @@ import java.util.Map;
 final class AgentChats {
   static final String TOOL_WINDOW = "Agent Chats";
   private static final int DEFAULT_ROOMS = 4;
-  private static final int LINES = 24; // of the terminal: a permission with its command, or the input box and status line
   private static final Key<Panel> PANEL = Key.create("agent.chats.panel");
 
   private static final String ROOMS = "agent.chats.rooms"; // project folders, one list for every window
@@ -175,7 +174,7 @@ final class AgentChats {
         try {
           List<String[]> panes = ClaudeSessions.panes();
           paths.forEach((p, path) -> {
-            String screen = ClaudeSessions.screen(pane(path, panes), LINES);
+            String screen = ClaudeSessions.screen(pane(path, panes));
             views.put(p, new ChatRoom.View(p.getName() + "  " + BranchTitleInfoProvider.cachedBranch(p),
                 ClaudeSessions.noAgent(path, panes) ? "⚪" : "", ClaudeSessions.chat(path), ClaudeSessions.ready(screen) ? "" : screen));
           });
@@ -205,7 +204,7 @@ final class AgentChats {
       return new ChatRoom.Actions() {
         // The question may have opened since the last refresh: Enter would then pick its highlighted answer
         @Override public void send(String text) {
-          type(p, "Not sent: the input box is not on the screen", ClaudeSessions::ready, pane -> ClaudeSessions.send(pane, text), () -> rooms.get(p).field.setText(""));
+          type(p, "Not sent: the input box is not on the screen", ClaudeSessions::ready, pane -> ClaudeSessions.send(pane, text, ClaudeSessions::ready), () -> rooms.get(p).field.setText(""));
         }
 
         @Override public void key(String key, String shown) {
@@ -244,9 +243,9 @@ final class AgentChats {
         String error = "Not sent";
         try {
           String pane = pane(path, ClaudeSessions.panes());
-          String screen = ClaudeSessions.screen(pane, LINES);
+          String screen = ClaudeSessions.screen(pane);
           error = pane.isEmpty() ? "No agent session in tmux" : screen.isEmpty() ? "Cannot read the terminal"
-              : !ok.test(screen) ? refused : act.test(pane) ? "" : "tmux send-keys failed";
+              : !ok.test(screen) ? refused : act.test(pane) ? "" : "Not sent: a question opened or tmux failed, check the terminal";
         } finally {
           String result = error;
           ApplicationManager.getApplication().invokeLater(() -> {
