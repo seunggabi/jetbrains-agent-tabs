@@ -549,7 +549,7 @@ final class ProjectLoad {
         List<String> failed = new ArrayList<>();
         for (int i = 0; i < panes.size(); i++) if (!ClaudeSessions.compact(panes.get(i))) failed.add(names.get(i));
         if (!failed.isEmpty()) ApplicationManager.getApplication().invokeLater(() ->
-            Messages.showErrorDialog(project, "tmux send-keys failed for " + String.join(", ", failed), "/compact"));
+            Messages.showErrorDialog(project, "Not sent, the input box is not on the screen (a question is open?) or tmux failed: " + String.join(", ", failed), "/compact"));
       });
     }
 

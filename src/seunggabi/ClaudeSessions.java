@@ -473,15 +473,13 @@ final class ClaudeSessions {
     return send(pane, "/compact");
   }
 
-  /** Types one line and Enter into the pane, unless a question is open there: Enter would pick its highlighted answer. */
+  /**
+   * Types one line and Enter into the pane, only while Claude Code's input box is on its screen: checked before the text
+   * and again right before Enter, as a question may open in between and Enter would pick its highlighted answer.
+   */
   static boolean send(String pane, String text) {
-    return send(pane, text, s -> !asks(s));
-  }
-
-  /** `ok` sees the screen before the text and again right before Enter: a question may open in between. */
-  static boolean send(String pane, String text, java.util.function.Predicate<String> ok) {
     String tmux = tmux();
-    if (tmux == null || pane.isEmpty() || !ok.test(screen(pane))) return false;
+    if (tmux == null || pane.isEmpty() || !ready(screen(pane))) return false;
     if (Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "-l", "--", literal(text)), 3) == null) return false;
     try {
       Thread.sleep(300); // text and Enter in one burst is taken as a paste and not submitted
@@ -489,7 +487,7 @@ final class ClaudeSessions {
       Thread.currentThread().interrupt();
       return false;
     }
-    if (!ok.test(screen(pane))) return false;
+    if (!ready(screen(pane))) return false;
     return Procs.output(new ProcessBuilder(tmux, "-u", "send-keys", "-t", pane, "Enter"), 3) != null;
   }
 

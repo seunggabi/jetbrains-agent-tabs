@@ -204,7 +204,7 @@ final class AgentChats {
       return new ChatRoom.Actions() {
         // The question may have opened since the last refresh: Enter would then pick its highlighted answer
         @Override public void send(String text) {
-          type(p, "Not sent: the input box is not on the screen", ClaudeSessions::ready, pane -> ClaudeSessions.send(pane, text, ClaudeSessions::ready), () -> rooms.get(p).field.setText(""));
+          type(p, "Not sent: the input box is not on the screen", ClaudeSessions::ready, pane -> ClaudeSessions.send(pane, text), () -> rooms.get(p).field.setText(""));
         }
 
         @Override public void key(String key, String shown) {
