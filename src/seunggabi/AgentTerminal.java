@@ -47,7 +47,7 @@ final class AgentTerminal {
     return !pane.isEmpty();
   }
 
-  /** Types one line and Enter, only while Claude Code's input box is on the screen. */
+  /** Types the text (its line breaks stay in the message) and Enter, only while Claude Code's input box is on the screen. */
   Result type(String text) {
     Predicate<Screen> ready = Screen::ready;
     Result r = check(ready);
@@ -112,8 +112,12 @@ final class AgentTerminal {
     }
   }
 
-  /** tmux takes an argument's trailing ";" as its own command separator. */
-  static String literal(String text) {
+  /**
+   * Line breaks as LF, which Claude Code's input box takes as a new line; no other control character: a pasted CR would
+   * submit half a message, a tab or Esc is a key. tmux takes an argument's trailing ";" as its own command separator.
+   */
+  static String literal(String raw) {
+    String text = raw.replace("\r\n", "\n").replace('\r', '\n').replace("\t", "    ").replaceAll("[\\p{Cntrl}&&[^\n]]", "");
     return text.endsWith(";") ? text.substring(0, text.length() - 1) + "\\;" : text;
   }
 

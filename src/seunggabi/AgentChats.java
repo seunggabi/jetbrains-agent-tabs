@@ -1,13 +1,17 @@
 package seunggabi;
 
+import com.intellij.ide.BrowserUtil;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowFactory;
 import com.intellij.openapi.wm.ToolWindowManager;
@@ -117,6 +121,7 @@ final class AgentChats {
     private final Map<Project, ChatRoom> rooms = new LinkedHashMap<>();
     private final Timer refresh, blink;
     private boolean reading, on;
+    private Project zoomed; // the only room shown, null for all
 
     Panel(Project project, ToolWindow tw) {
       this.project = project;
@@ -126,7 +131,12 @@ final class AgentChats {
       refresh.start();
       blink = new Timer(600, e -> {
         on = !on;
-        if (tw.isVisible()) rooms.values().forEach(r -> r.blink(on));
+        if (!tw.isVisible()) return;
+        int waiting = (int) rooms.entrySet().stream().filter(e2 -> e2.getKey() != zoomed && e2.getValue().waiting()).count();
+        rooms.values().forEach(r -> {
+          r.blink(on);
+          r.zoomed(zoomed != null, waiting);
+        });
       });
       blink.start();
     }
@@ -158,7 +168,9 @@ final class AgentChats {
 
     private void layout() {
       root.removeAll();
-      root.add(rooms.isEmpty() ? new JLabel("Select tabs in Project Tabs, then Chats", SwingConstants.CENTER) : grid(List.copyOf(rooms.values())));
+      if (!rooms.containsKey(zoomed)) zoomed = null; // its room was closed
+      if (zoomed != null) root.add(rooms.get(zoomed));
+      else root.add(rooms.isEmpty() ? new JLabel("Select tabs in Project Tabs, then Chats", SwingConstants.CENTER) : grid(List.copyOf(rooms.values())));
       root.revalidate();
       root.repaint();
     }
@@ -219,6 +231,16 @@ final class AgentChats {
           }
         }
 
+        @Override public void zoom() {
+          zoomed = zoomed == null && rooms.size() > 1 ? p : null;
+          layout();
+        }
+
+        @Override public void open(String link) {
+          if (link.startsWith("https://") || link.startsWith("http://")) BrowserUtil.browse(link);
+          else openFile(p, link);
+        }
+
         @Override public void selected() {
           rooms.forEach((q, r) -> r.lit(q == p));
         }
@@ -228,6 +250,23 @@ final class AgentChats {
           refresh();
         }
       };
+    }
+
+    private void openFile(Project p, String link) {
+      String base = p.getBasePath();
+      ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        java.nio.file.Path f = base == null ? null : ChatText.inside(base, link);
+        VirtualFile v = f == null ? null : LocalFileSystem.getInstance().refreshAndFindFileByNioFile(f);
+        ApplicationManager.getApplication().invokeLater(() -> {
+          ChatRoom room = rooms.get(p);
+          if (p.isDisposed() || room == null) return;
+          boolean ok = v != null && v.isValid() && !v.isDirectory();
+          room.note(ok ? "" : "No such file in the project: " + link);
+          if (!ok) return;
+          ProjectTabs.focus(p);
+          new OpenFileDescriptor(p, v, ChatText.line(link), 0).navigate(true);
+        });
+      });
     }
 
     /** Runs `act` on the project's agent off the EDT; `refused` is why it did not touch the screen. */
