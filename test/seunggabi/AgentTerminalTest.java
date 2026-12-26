@@ -61,6 +61,7 @@ class AgentTerminalTest {
   @Test void trailingSemicolonIsNotATmuxSeparator() {
     assertEquals("a; b\\;", AgentTerminal.literal("a; b;"));
     assertEquals("a; b", AgentTerminal.literal("a; b"));
+    assertEquals("a\nb\nc    d", AgentTerminal.literal("a\r\nb\rc\td\u001b\u0003"), "no pasted key may submit or interrupt");
   }
 
   /** A stand-in for the agent on its own tmux server: draws `first`, and `then` once a key arrives; logs every key. */
@@ -166,5 +167,11 @@ class AgentTerminalTest {
     assertEquals("%1", AgentTerminal.pane(Set.of("/w/h"), panes), "agent in a subfolder, the folder's own pane is a shell");
     assertEquals("", AgentTerminal.pane(Set.of("/w"), panes), "two below: ambiguous");
     assertEquals("", AgentTerminal.pane(Set.of("/w/ha"), panes), "a sibling with the same prefix is not below");
+  }
+
+  @Test void severalTypedLinesAreStillTheInputBox() {
+    String line = "─".repeat(40);
+    assertTrue(new AgentTerminal.Screen(line + "\n❯ first line\n  second line\n  fourth line\n" + line + "\n  /p\n  ⏵⏵ mode").ready(),
+        "or Enter would never follow a message of several lines");
   }
 }

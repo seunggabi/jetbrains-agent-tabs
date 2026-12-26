@@ -285,91 +285,157 @@ final class ClaudeSessions {
     }
   }
 
-  /** Last user prompts of the project's newest transcript, oldest first. */
+  /** Your last messages in the project's newest transcript, oldest first. */
   static List<String> recentPrompts(String basePath, int n) {
-    List<String> out = new ArrayList<>();
-    Optional<Path> f = transcript(variants(basePath));
-    if (f.isEmpty()) return out;
-    try (RandomAccessFile raf = new RandomAccessFile(f.get().toFile(), "r")) {
-      long len = raf.length(), from = Math.max(0, len - (4L << 20));
-      byte[] buf = new byte[(int) (len - from)];
-      raf.seek(from);
-      raf.readFully(buf);
-      String[] lines = new String(buf, StandardCharsets.UTF_8).split("\n");
-      for (int i = lines.length - 1; i >= 0 && out.size() < n; i--) {
-        Matcher m = USER_TEXT.matcher(lines[i]);
-        if (!lines[i].contains("\"isMeta\":true") && m.find()) {
-          String s = unescape(m.group(1)).trim();
-          if (!s.isEmpty() && !s.startsWith("<")) out.add(0, s.length() > 500 ? s.substring(0, 500) + "…" : s);
-        }
-      }
-    } catch (IOException ignored) {
-      // no prompts
-    }
-    return out;
+    List<String> all = chat(basePath).stream().filter(m -> m.who().equals("user")).map(Msg::text)
+        .map(s -> s.length() > 500 ? s.substring(0, 500) + "…" : s).toList();
+    return all.subList(Math.max(0, all.size() - n), all.size());
   }
 
-  /** One chat line: who is "user", "agent" or "tool" (a run of tool calls, names only). */
-  record Msg(String who, String text) {}
+  /** One chat line: who is "user", "agent" or "tool" (a run of tool calls, names only); time in epoch ms, 0 if unknown. */
+  record Msg(String who, String text, long time) {}
 
   private static final Pattern TEXT_BLOCK = Pattern.compile("\\{\"type\":\"text\",\"text\":\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
   private static final Pattern TOOL_NAME = Pattern.compile("\"type\":\"tool_use\",\"id\":\"[^\"]*\",\"name\":\"([^\"]+)\"");
+  private static final Pattern PROMPT = Pattern.compile("\"prompt\":\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
+  private static final Pattern CONTENT = Pattern.compile("\"content\":\"([^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+)\"");
+  private static final Pattern TIMESTAMP = Pattern.compile("\"timestamp\":\"(\\d{4}-[^\"]+Z)\"");
+  private static final Pattern COMMAND = Pattern.compile("<command-name>(.*?)</command-name>");
+  private static final Pattern ARGS = Pattern.compile("(?s)<command-args>(.*?)</command-args>");
+  private static final Pattern BASH = Pattern.compile("(?s)<bash-input>(.*?)</bash-input>");
+  private static final int CHAT_TAIL = 4 << 20;
 
-  private record Chat(Path file, long size, List<Msg> msgs) {}
-
-  private static final java.util.Map<String, Chat> CHATS = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final java.util.Map<String, Talk> CHATS = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
-   * The end of the project's newest conversation, oldest first; re-read only when the transcript grew. Off the EDT.
-   * shortcut: only the last 512 KB, read older parts on scroll if a room looks too short.
+   * The end of the project's newest conversation, oldest first; later calls read only what was added. Off the EDT.
+   * shortcut: starts 4 MB before the end, read older parts on scroll if a room looks too short.
    */
   static List<Msg> chat(String basePath) {
     Optional<Path> f = basePath == null ? Optional.empty() : transcript(variants(basePath));
     if (f.isEmpty()) return List.of();
-    Chat c = CHATS.get(basePath);
-    try (RandomAccessFile raf = new RandomAccessFile(f.get().toFile(), "r")) {
-      long len = raf.length(), from = Math.max(0, len - TAIL);
-      if (c != null && c.file().equals(f.get()) && c.size() == len) return c.msgs();
-      byte[] buf = new byte[(int) (len - from)];
-      raf.seek(from);
-      raf.readFully(buf);
-      List<Msg> msgs = messages(new String(buf, StandardCharsets.UTF_8));
-      CHATS.put(basePath, new Chat(f.get(), len, msgs));
-      return msgs;
-    } catch (IOException e) {
-      return c == null ? List.of() : c.msgs();
-    }
+    return CHATS.compute(basePath, (k, t) -> t != null && t.file.equals(f.get()) ? t : new Talk(f.get())).read();
+  }
+
+  static List<Msg> messages(String jsonl) {
+    Talk t = new Talk(null);
+    for (String l : jsonl.split("\n")) t.line(l);
+    return t.all();
   }
 
   /** Transcript lines → chat lines: what you typed, what the agent wrote, and its tool calls in between as one line. */
-  static List<Msg> messages(String jsonl) {
-    List<Msg> out = new ArrayList<>();
-    for (String l : jsonl.split("\n")) {
-      if (l.contains("\"isMeta\":true") || l.contains("\"isSidechain\":true")) continue;
-      if (l.contains("\"type\":\"assistant\"")) {
+  static final class Talk {
+    private final Path file;
+    private long offset = -1;
+    private final List<Msg> msgs = new ArrayList<>();
+    /** Sent while the agent works and not taken by it yet. */
+    private final List<Msg> queued = new ArrayList<>();
+
+    Talk(Path file) {
+      this.file = file;
+    }
+
+    synchronized List<Msg> read() {
+      try (RandomAccessFile raf = new RandomAccessFile(file.toFile(), "r")) {
+        long len = raf.length();
+        if (offset < 0 || offset > len) {
+          msgs.clear();
+          queued.clear();
+          offset = Math.max(0, len - CHAT_TAIL);
+        }
+        byte[] buf = new byte[(int) Math.min(len - offset, Integer.MAX_VALUE - 8)];
+        raf.seek(offset);
+        raf.readFully(buf);
+        int end = buf.length;
+        while (end > 0 && buf[end - 1] != '\n') end--; // a line still being written is read next time
+        for (String l : new String(buf, 0, end, StandardCharsets.UTF_8).split("\n")) line(l);
+        offset += end;
+      } catch (IOException ignored) {
+        // retry next round
+      }
+      return all();
+    }
+
+    List<Msg> all() {
+      List<Msg> out = new ArrayList<>(msgs);
+      for (Msg q : queued) if (!q.text().isEmpty()) out.add(q);
+      return out;
+    }
+
+    void line(String l) {
+      if (l.contains("\"type\":\"queue-operation\"")) {
+        queue(l);
+      } else if (l.contains("\"type\":\"queued_command\"")) { // sent while the agent was working
+        int end = l.indexOf("\"commandMode\":\"prompt\"");
+        if (end > 0 && l.contains("\"origin\":{\"kind\":\"human\"")) mine(l.substring(0, end), PROMPT, time(l));
+      } else if (l.contains("\"isMeta\":true") || l.contains("\"isSidechain\":true") || l.contains("\"isCompactSummary\":true")) {
+        return;
+      } else if (l.contains("\"type\":\"assistant\"")) {
+        long at = time(l);
         Matcher t = TEXT_BLOCK.matcher(l), u = TOOL_NAME.matcher(l);
-        while (t.find()) add(out, "agent", unescape(t.group(1)).trim());
+        while (t.find()) add("agent", unescape(t.group(1)).trim(), at);
         while (u.find()) {
-          Msg last = out.isEmpty() ? null : out.get(out.size() - 1);
+          Msg last = msgs.isEmpty() ? null : msgs.get(msgs.size() - 1);
           if (last != null && last.who().equals("tool")) {
-            if (!List.of(last.text().split(", ")).contains(u.group(1))) out.set(out.size() - 1, new Msg("tool", last.text() + ", " + u.group(1)));
-          } else out.add(new Msg("tool", u.group(1)));
+            if (!List.of(last.text().split(", ")).contains(u.group(1))) msgs.set(msgs.size() - 1, new Msg("tool", last.text() + ", " + u.group(1), last.time()));
+          } else msgs.add(new Msg("tool", u.group(1), at));
         }
       } else if (l.contains("\"type\":\"user\"") && !l.contains("\"type\":\"tool_result\"")) {
-        Matcher s = USER_TEXT.matcher(l);
-        if (s.find()) add(out, "user", unescape(s.group(1)).trim());
-        else {
-          Matcher t = TEXT_BLOCK.matcher(l);
-          while (t.find()) add(out, "user", unescape(t.group(1)).trim());
-        }
+        mine(l, USER_TEXT, time(l));
       }
     }
-    return out;
+
+    private void queue(String l) {
+      Matcher c = CONTENT.matcher(l);
+      String text = c.find() ? typed(unescape(c.group(1)).trim()) : "";
+      if (l.contains("\"operation\":\"enqueue\"")) {
+        // Kept even when hidden: "dequeue" names no message, it takes the first
+        queued.add(new Msg("user", text, time(l)));
+      } else if (l.contains("\"operation\":\"remove\"")) {
+        for (int i = 0; i < queued.size(); i++) {
+          if (queued.get(i).text().equals(text)) {
+            queued.remove(i);
+            break;
+          }
+        }
+      } else if (l.contains("\"operation\":\"dequeue\"")) {
+        if (!queued.isEmpty()) queued.remove(0);
+      } else queued.clear();
+    }
+
+    private void mine(String l, Pattern whole, long at) {
+      Matcher s = whole.matcher(l);
+      if (s.find()) add("user", typed(unescape(s.group(1)).trim()), at);
+      else {
+        Matcher t = TEXT_BLOCK.matcher(l);
+        while (t.find()) add("user", typed(unescape(t.group(1)).trim()), at);
+      }
+    }
+
+    private void add(String who, String text, long at) {
+      if (!text.isEmpty()) msgs.add(new Msg(who, text, at));
+    }
   }
 
-  // "<": command output and notifications Claude Code records as user text
-  private static void add(List<Msg> out, String who, String text) {
-    if (!text.isEmpty() && !(who.equals("user") && text.startsWith("<"))) out.add(new Msg(who, text));
+  /** What you typed: "/done args" or "! ls" for the tags Claude Code records; "" for other tags (output, notifications). */
+  private static String typed(String raw) {
+    String text = raw.replaceAll("</?pasted_content[^>]*>\\n?", "").trim();
+    if (!text.startsWith("<")) return text;
+    Matcher c = COMMAND.matcher(text), a = ARGS.matcher(text), b = BASH.matcher(text);
+    if (text.startsWith("<command-") && c.find()) return (c.group(1) + " " + (a.find() ? a.group(1) : "")).trim();
+    return text.startsWith("<bash-input>") && b.find() ? "! " + b.group(1).trim() : "";
+  }
+
+  // The record's own time comes after its message, whose tool input may hold a "timestamp" too
+  private static long time(String l) {
+    Matcher m = TIMESTAMP.matcher(l);
+    String last = null;
+    while (m.find()) last = m.group(1);
+    try {
+      return last == null ? 0 : java.time.Instant.parse(last).toEpochMilli();
+    } catch (java.time.format.DateTimeParseException e) {
+      return 0;
+    }
   }
 
   private static String unescape(String s) {
