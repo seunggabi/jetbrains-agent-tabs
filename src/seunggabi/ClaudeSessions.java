@@ -490,6 +490,11 @@ final class ClaudeSessions {
     return basePath != null && transcript(variants(basePath)).isPresent();
   }
 
+  /** The folder's newest transcript, if it has one. */
+  static Optional<Path> transcript(String basePath) {
+    return basePath == null ? Optional.empty() : transcript(variants(basePath));
+  }
+
   // Claude Code names the folder after the launch directory with every non-alphanumeric character turned into '-'
   private static Optional<Path> transcript(Set<String> paths) {
     Path root = Path.of(System.getProperty("user.home"), ".claude", "projects");

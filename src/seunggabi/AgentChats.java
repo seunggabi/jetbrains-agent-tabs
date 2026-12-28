@@ -245,6 +245,10 @@ final class AgentChats {
           rooms.forEach((q, r) -> r.lit(q == p));
         }
 
+        @Override public String base() {
+          return p.getBasePath();
+        }
+
         @Override public void close() {
           save(saved().stream().filter(s -> !s.equals(p.getBasePath())).toList());
           refresh();
