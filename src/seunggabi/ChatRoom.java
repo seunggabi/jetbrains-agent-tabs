@@ -1,5 +1,6 @@
 package seunggabi;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBTextArea;
@@ -10,6 +11,7 @@ import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -26,6 +28,8 @@ import java.awt.Font;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
@@ -56,6 +60,9 @@ final class ChatRoom extends JPanel {
 
     /** You clicked the room or its text field. */
     void selected();
+
+    /** The project folder, or null: where its slash commands are. */
+    String base();
   }
 
   static final Color RED = new JBColor(new Color(0xE5484D), new Color(0xE5484D));
@@ -80,6 +87,11 @@ final class ChatRoom extends JPanel {
   private final CardLayout cards = new CardLayout();
   private final JPanel input = new JPanel(cards);
   final JBTextArea field = new JBTextArea(1, 0);
+  // Slash commands that match what is typed, in the room itself: a popup window would take the focus from the field
+  private final JList<String> commands = new JList<>();
+  private final JScrollPane hints = new JScrollPane(commands);
+  private List<String> hinted = List.of();
+  private java.util.Map<String, String> described = java.util.Map.of();
   private final JButton zoom, latest;
   private List<ClaudeSessions.Msg> shown;
   private int textSize;
@@ -133,11 +145,56 @@ final class ChatRoom extends JPanel {
     });
     field.getDocument().addDocumentListener(new DocumentAdapter() {
       @Override protected void textChanged(DocumentEvent e) {
+        suggest();
         SwingUtilities.invokeLater(() -> { // the text's height is known once it is laid out; long lines wrap
           float h = field.getUI().getRootView(field).getPreferredSpan(javax.swing.text.View.Y_AXIS);
           field.setRows(Math.max(1, Math.min(6, Math.round(h / field.getFontMetrics(field.getFont()).getHeight()))));
           fit();
         });
+      }
+    });
+    commands.setFocusable(false);
+    // Name and description as in Claude Code; labels, not HTML: a description is text from a file
+    JPanel row = new JPanel(new BorderLayout(12, 0));
+    JLabel name = new JLabel(), about = new JLabel();
+    about.putClientProperty("html.disable", true);
+    row.setBorder(JBUI.Borders.empty(1, 6));
+    row.add(name, BorderLayout.WEST);
+    row.add(about, BorderLayout.CENTER);
+    commands.setCellRenderer((list, value, index, selected, focus) -> {
+      name.setText(value);
+      about.setText(described.getOrDefault(value.substring(1), ""));
+      row.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
+      name.setForeground(selected ? list.getSelectionForeground() : list.getForeground());
+      about.setForeground(selected ? list.getSelectionForeground() : JBColor.GRAY);
+      return row;
+    });
+    commands.addMouseListener(new MouseAdapter() {
+      @Override public void mouseClicked(MouseEvent e) {
+        complete();
+      }
+    });
+    hints.setVisible(false);
+    // Before the field's own keys: while commands are listed, the arrows pick one and Enter or Tab takes it
+    field.addKeyListener(new KeyAdapter() {
+      @Override public void keyPressed(KeyEvent e) {
+        if (!hints.isVisible()) return;
+        int i = commands.getSelectedIndex(), n = hinted.size();
+        switch (e.getKeyCode()) {
+          case KeyEvent.VK_DOWN -> pick((i + 1) % n);
+          case KeyEvent.VK_UP -> pick((i + n - 1) % n);
+          case KeyEvent.VK_ESCAPE -> hint(List.of());
+          case KeyEvent.VK_TAB -> complete();
+          case KeyEvent.VK_ENTER -> {
+            // As in Claude Code: Enter runs the highlighted command (the field's own Enter sends it), Tab only fills it in
+            if (!e.isShiftDown() && commands.getSelectedValue() != null) field.setText(commands.getSelectedValue());
+            return;
+          }
+          default -> {
+            return;
+          }
+        }
+        e.consume();
       }
     });
     question.setEditable(false);
@@ -160,6 +217,7 @@ final class ChatRoom extends JPanel {
     JPanel info = new JPanel(new BorderLayout());
     info.add(note, BorderLayout.CENTER);
     info.add(latest, BorderLayout.EAST);
+    info.add(hints, BorderLayout.SOUTH);
     south.add(info, BorderLayout.NORTH);
     south.add(input, BorderLayout.CENTER);
     add(south, BorderLayout.SOUTH);
@@ -168,6 +226,10 @@ final class ChatRoom extends JPanel {
     field.addFocusListener(new FocusAdapter() {
       @Override public void focusGained(FocusEvent e) {
         acknowledge(a);
+      }
+
+      @Override public void focusLost(FocusEvent e) {
+        hint(List.of()); // also when a question takes the field's place, or the IDE's own Esc moves the focus away
       }
     });
     lit(false);
@@ -286,6 +348,42 @@ final class ChatRoom extends JPanel {
     field.setText(quoted(field.getText(), text));
     field.setCaretPosition(field.getDocument().getLength());
     field.requestFocusInWindow();
+  }
+
+  private void suggest() {
+    String typed = field.getText();
+    if (!SlashCommands.typing(typed)) {
+      hint(List.of());
+      return;
+    }
+    ApplicationManager.getApplication().executeOnPooledThread(() -> { // the command folders are read off the UI thread
+      java.util.Map<String, String> all = SlashCommands.cached(actions.base());
+      SwingUtilities.invokeLater(() -> {
+        described = all;
+        if (typed.equals(field.getText())) hint(SlashCommands.matching(all.keySet(), typed).stream().map(n -> "/" + n).toList());
+      });
+    });
+  }
+
+  private void hint(List<String> next) {
+    if (next.equals(hinted)) return;
+    boolean end = atEnd();
+    hinted = next;
+    commands.setListData(next.toArray(String[]::new));
+    commands.setVisibleRowCount(Math.min(8, next.size()));
+    pick(0);
+    hints.setVisible(!next.isEmpty());
+    revalidate();
+    if (end) toEnd();
+  }
+
+  private void pick(int i) {
+    commands.setSelectedIndex(i);
+    commands.ensureIndexIsVisible(i);
+  }
+
+  private void complete() {
+    if (commands.getSelectedValue() != null) field.setText(commands.getSelectedValue() + " ");
   }
 
   private void fit() {

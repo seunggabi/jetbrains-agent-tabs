@@ -1,0 +1,142 @@
+package seunggabi;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
+
+/** The slash commands Claude Code would offer in a folder: its own, yours, the project's and the installed plugins'. */
+final class SlashCommands {
+  private SlashCommands() {}
+
+  // shortcut: Claude Code's own commands are not on disk, so this list ages; replace it when Claude Code can list them
+  static final Map<String, String> BUILT_IN = new java.util.TreeMap<>(Map.ofEntries(
+      Map.entry("add-dir", "Add a working directory"), Map.entry("agents", "Manage agent configurations"),
+      Map.entry("clear", "Clear the conversation and free up context"), Map.entry("compact", "Keep a summary of the conversation in context"),
+      Map.entry("config", "Open settings"), Map.entry("context", "Show what uses the context window"),
+      Map.entry("cost", "Show the cost and duration of this session"), Map.entry("doctor", "Check the installation"),
+      Map.entry("export", "Export the conversation"), Map.entry("help", "Show help"), Map.entry("hooks", "Manage hooks"),
+      Map.entry("init", "Write a CLAUDE.md for this codebase"), Map.entry("mcp", "Manage MCP servers"),
+      Map.entry("memory", "Edit memory files"), Map.entry("model", "Choose the model"),
+      Map.entry("permissions", "Manage tool permission rules"), Map.entry("plugin", "Manage plugins"),
+      Map.entry("resume", "Resume a conversation"), Map.entry("review", "Review a pull request"),
+      Map.entry("rewind", "Go back to an earlier point"), Map.entry("status", "Show version, model and account"),
+      Map.entry("usage", "Show plan usage limits")));
+
+  private record Cached(long at, Map<String, String> names) {}
+
+  private static final Map<String, Cached> CACHE = new ConcurrentHashMap<>();
+
+  /** Reads the disk at most once a minute per folder. Not for the UI thread. */
+  static Map<String, String> cached(String base) {
+    String key = base == null ? "" : base;
+    Cached c = CACHE.get(key);
+    if (c == null || System.currentTimeMillis() - c.at > 60_000) {
+      c = new Cached(System.currentTimeMillis(), scan(Path.of(System.getProperty("user.home"), ".claude"), base));
+      CACHE.put(key, c);
+    }
+    return c.names;
+  }
+
+  /** Name without the slash → its description ("" when it has none), sorted. claude: ~/.claude; base: the project folder or null. */
+  static Map<String, String> scan(Path claude, String base) {
+    java.util.TreeMap<String, String> names = new java.util.TreeMap<>(BUILT_IN);
+    add(names, claude, "");
+    if (base != null) add(names, Path.of(base, ".claude"), "");
+    // enabledPlugins: {"name@marketplace": false} turns a plugin off; the project's settings win over yours
+    Map<String, Boolean> enabled = new java.util.HashMap<>();
+    enabled(enabled, claude.resolve("settings.json"));
+    if (base != null) for (String f : List.of("settings.json", "settings.local.json")) enabled(enabled, Path.of(base, ".claude", f));
+    try {
+      JsonObject plugins = JsonParser.parseString(Files.readString(claude.resolve("plugins/installed_plugins.json")))
+          .getAsJsonObject().getAsJsonObject("plugins");
+      for (Map.Entry<String, JsonElement> e : plugins.entrySet()) {
+        if (!enabled.getOrDefault(e.getKey(), true)) continue;
+        String prefix = e.getKey().replaceFirst("@.*", "") + ":";
+        for (JsonElement i : e.getValue().getAsJsonArray()) {
+          JsonObject o = i.getAsJsonObject();
+          boolean here = "user".equals(text(o, "scope")) || (base != null && base.equals(text(o, "projectPath")));
+          if (here && o.has("installPath")) add(names, Path.of(text(o, "installPath")), prefix);
+        }
+      }
+    } catch (Exception ignored) { // no plugins, or a file format this does not know: the other commands still show
+    }
+    return names;
+  }
+
+  private static void enabled(Map<String, Boolean> into, Path settings) {
+    try {
+      JsonObject o = JsonParser.parseString(Files.readString(settings)).getAsJsonObject().getAsJsonObject("enabledPlugins");
+      for (Map.Entry<String, JsonElement> e : o.entrySet()) into.put(e.getKey(), e.getValue().getAsBoolean());
+    } catch (Exception ignored) { // no such file, or no such key
+    }
+  }
+
+  private static String text(JsonObject o, String key) {
+    return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsString() : "";
+  }
+
+  // commands/<name>.md and skills/<name>/SKILL.md; a skill that says user-invocable: false is not typed by you
+  private static void add(Map<String, String> names, Path dir, String prefix) {
+    for (Path f : list(dir.resolve("commands"))) {
+      String n = f.getFileName().toString();
+      try {
+        if (n.endsWith(".md") && Files.isRegularFile(f)) names.put(prefix + n.substring(0, n.length() - 3), description(Files.readString(f)));
+      } catch (Exception ignored) { // unreadable: not offered
+      }
+    }
+    for (Path d : list(dir.resolve("skills"))) {
+      try {
+        String text = Files.readString(d.resolve("SKILL.md"));
+        if (!text.matches("(?s)---.*?\\buser-invocable:\\s*false\\b.*?\\n---.*")) names.put(prefix + d.getFileName(), description(text));
+      } catch (Exception ignored) { // not a skill folder
+      }
+    }
+  }
+
+  private static final java.util.regex.Pattern DESCRIPTION = java.util.regex.Pattern.compile("(?s)\\A---\\R(?:.*?\\R)??description:[ \t]*([^\\r\\n]*)\\R.*?^---", java.util.regex.Pattern.MULTILINE);
+
+  /** The description: line of the frontmatter, without quotes; else the first line of the text below it, without its #. */
+  static String description(String text) {
+    var m = DESCRIPTION.matcher(text);
+    String d = m.find() ? m.group(1).strip().replaceAll("^([\"'])(.*)\\1$", "$2") : "";
+    if (!d.isEmpty() && !d.matches("[>|][-+]?")) return d;
+    return text.replaceFirst("(?s)\\A---\\R.*?\\R---[ \t]*(\\R|\\z)", "").lines().map(l -> l.replaceFirst("^#+", "").strip())
+        .filter(l -> !l.isEmpty()).findFirst().orElse("");
+  }
+
+  private static List<Path> list(Path dir) {
+    try (Stream<Path> s = Files.list(dir)) {
+      return s.toList();
+    } catch (Exception e) {
+      return List.of();
+    }
+  }
+
+  /** True while the text is one word that starts with a slash: the command name is still being typed. */
+  static boolean typing(String text) {
+    return text.startsWith("/") && text.chars().noneMatch(Character::isWhitespace);
+  }
+
+  /** The name that is typed whole, then names that begin with it (also after a plugin's "name:"), then names that contain it. */
+  static List<String> matching(java.util.Collection<String> all, String typed) {
+    if (!typing(typed)) return List.of();
+    String q = typed.substring(1).toLowerCase();
+    List<String> first = new ArrayList<>(), rest = new ArrayList<>();
+    for (String n : all) {
+      String l = n.toLowerCase();
+      if (l.equals(q)) first.add(0, n); // Enter must send what you typed, not a longer name sorted before it
+      else if (l.startsWith(q) || l.substring(l.indexOf(':') + 1).startsWith(q)) first.add(n);
+      else if (l.contains(q)) rest.add(n);
+    }
+    first.addAll(rest);
+    return first;
+  }
+}

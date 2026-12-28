@@ -1,0 +1,66 @@
+package seunggabi;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SlashCommandsTest {
+  private static void file(Path p, String text) throws Exception {
+    Files.createDirectories(p.getParent());
+    Files.writeString(p, text);
+  }
+
+  @Test
+  void scanFindsCommandsSkillsAndPlugins(@TempDir Path tmp) throws Exception {
+    Path claude = tmp.resolve("home/.claude"), base = tmp.resolve("proj"), other = tmp.resolve("other");
+    file(claude.resolve("commands/done.md"), "---\ndescription: \"Merge the PR\"\n---\nbody\ndescription: no\n");
+    file(claude.resolve("commands/.omc/sessions/a.json"), "{}"); // not a command
+    file(claude.resolve("skills/graphify/SKILL.md"), "---\nname: graphify\ndescription: any input to a graph\n---\n");
+    file(claude.resolve("skills/hidden/SKILL.md"), "---\nname: hidden\nuser-invocable: false\n---\n");
+    file(claude.resolve("skills/logs/x.txt"), "x"); // no SKILL.md
+    file(base.resolve(".claude/commands/deploy.md"), "x");
+    Path mine = tmp.resolve("cache/commit-commands"), theirs = tmp.resolve("cache/figma");
+    file(mine.resolve("commands/commit.md"), "x");
+    file(mine.resolve("skills/plan/SKILL.md"), "body says user-invocable: false but has no frontmatter");
+    file(theirs.resolve("skills/draw/SKILL.md"), "x");
+    file(claude.resolve("plugins/installed_plugins.json"), ("{\"version\":2,\"plugins\":{"
+        + "\"commit-commands@official\":[{\"scope\":\"user\",\"installPath\":\"" + mine + "\"}],"
+        + "\"figma@official\":[{\"scope\":\"project\",\"projectPath\":\"" + other + "\",\"installPath\":\"" + theirs + "\"}]}}")
+        .replace("\\", "\\\\"));
+
+    java.util.Map<String, String> found = SlashCommands.scan(claude, base.toString());
+    assertEquals("Merge the PR", found.get("done"));
+    assertEquals("any input to a graph", found.get("graphify"));
+    assertEquals("x", found.get("deploy"));
+    assertEquals("", SlashCommands.description("---\ndescription: >\n  folded\n---\n"));
+    assertEquals("Done - merge", SlashCommands.description("\n# Done - merge\n\ndescription: x\n"));
+    java.util.Set<String> names = found.keySet();
+    assertTrue(names.containsAll(List.of("compact", "done", "graphify", "deploy", "commit-commands:commit", "commit-commands:plan")), names.toString());
+    for (String no : List.of("hidden", "logs", ".omc", "a", "figma:draw")) assertFalse(names.contains(no), no);
+    assertTrue(SlashCommands.scan(claude, other.toString()).containsKey("figma:draw"));
+    file(other.resolve(".claude/settings.local.json"), "{\"enabledPlugins\":{\"figma@official\":false}}");
+    assertFalse(SlashCommands.scan(claude, other.toString()).containsKey("figma:draw"));
+    file(claude.resolve("settings.json"), "{\"enabledPlugins\":{\"commit-commands@official\":false}}");
+    assertFalse(SlashCommands.scan(claude, base.toString()).containsKey("commit-commands:commit"));
+    assertEquals(SlashCommands.BUILT_IN, SlashCommands.scan(tmp.resolve("none"), null));
+  }
+
+  @Test
+  void matchingOnlyWhileTheNameIsTyped() {
+    List<String> all = List.of("compact", "done", "omc:plan", "plan-b", "replan");
+    assertEquals(List.of("omc:plan", "plan-b", "replan"), SlashCommands.matching(all, "/pl"));
+    assertEquals(all, SlashCommands.matching(all, "/"));
+    assertEquals(List.of("plan", "omc:plan", "plan-b"), SlashCommands.matching(List.of("omc:plan", "plan", "plan-b"), "/plan"));
+    assertEquals(List.of("done"), SlashCommands.matching(all, "/DO"));
+    assertEquals(List.of(), SlashCommands.matching(all, "/done now"));
+    assertEquals(List.of(), SlashCommands.matching(all, "/done\n"));
+    assertEquals(List.of(), SlashCommands.matching(all, "say /done"));
+    assertEquals(List.of(), SlashCommands.matching(all, "/Users/me/file.txt"));
+  }
+}
