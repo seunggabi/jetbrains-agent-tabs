@@ -268,6 +268,8 @@ Input:
 - Enter sends. `Shift+Enter` starts a new line.
 - Type `/` to list that project's slash commands with their descriptions.
 - The list has Claude Code's own commands, your and the project's commands and skills, installed plugins, and the skills the session listed when it started (`/code-review`, `/loop`).
+- Names follow Claude Code: a command in a subfolder is `/frontend:component`, a skill goes by the `name` of its frontmatter, and a plugin by the `name`, `commands` and `skills` of its `plugin.json`.
+- Claude Code's own commands come from a list taken from its documentation, so a command added later is missing until the plugin is updated.
 - `↑` `↓` pick one, Enter runs the highlighted one, Tab fills it in, Esc closes the list.
 - A command that only contains what you typed is listed but not highlighted, so Enter sends your text as typed.
 - What you send while the agent works shows at once.
