@@ -17,19 +17,21 @@ import java.util.stream.Stream;
 final class SlashCommands {
   private SlashCommands() {}
 
-  // shortcut: Claude Code's own commands are not on disk, so this list ages; replace it when Claude Code can list them
-  static final Map<String, String> BUILT_IN = new java.util.TreeMap<>(Map.ofEntries(
-      Map.entry("add-dir", "Add a working directory"), Map.entry("agents", "Manage agent configurations"),
-      Map.entry("clear", "Clear the conversation and free up context"), Map.entry("compact", "Keep a summary of the conversation in context"),
-      Map.entry("config", "Open settings"), Map.entry("context", "Show what uses the context window"),
-      Map.entry("cost", "Show the cost and duration of this session"), Map.entry("doctor", "Check the installation"),
-      Map.entry("export", "Export the conversation"), Map.entry("help", "Show help"), Map.entry("hooks", "Manage hooks"),
-      Map.entry("init", "Write a CLAUDE.md for this codebase"), Map.entry("mcp", "Manage MCP servers"),
-      Map.entry("memory", "Edit memory files"), Map.entry("model", "Choose the model"),
-      Map.entry("permissions", "Manage tool permission rules"), Map.entry("plugin", "Manage plugins"),
-      Map.entry("resume", "Resume a conversation"), Map.entry("review", "Review a pull request"),
-      Map.entry("rewind", "Go back to an earlier point"), Map.entry("status", "Show version, model and account"),
-      Map.entry("usage", "Show plan usage limits")));
+  // shortcut: Claude Code's own commands are not on disk, so this list (resources/slash-commands.tsv, taken from
+  // https://code.claude.com/docs/en/commands.md) ages; replace it when Claude Code can list them
+  static final Map<String, String> BUILT_IN = builtIn();
+
+  private static Map<String, String> builtIn() {
+    Map<String, String> m = new java.util.TreeMap<>();
+    try (var in = SlashCommands.class.getResourceAsStream("/slash-commands.tsv")) {
+      for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+        int tab = line.indexOf('\t');
+        if (tab > 0) m.put(line.substring(0, tab), line.substring(tab + 1).strip());
+      }
+    } catch (Exception ignored) { // a jar without the list: the folders' commands still show
+    }
+    return java.util.Collections.unmodifiableMap(m);
+  }
 
   private record Cached(long at, Map<String, String> names) {}
 
@@ -67,18 +69,48 @@ final class SlashCommands {
           .getAsJsonObject().getAsJsonObject("plugins");
       for (Map.Entry<String, JsonElement> e : plugins.entrySet()) {
         if (!enabled.getOrDefault(e.getKey(), true)) continue;
-        String plugin = e.getKey().replaceFirst("@.*", "");
-        if (!NAME.matcher(plugin).matches()) continue;
-        String prefix = plugin + ":";
         for (JsonElement i : e.getValue().getAsJsonArray()) {
           JsonObject o = i.getAsJsonObject();
           boolean here = "user".equals(text(o, "scope")) || (base != null && base.equals(text(o, "projectPath")));
-          if (here && o.has("installPath")) add(names, Path.of(text(o, "installPath")), prefix);
+          if (here && o.has("installPath")) plugin(names, Path.of(text(o, "installPath")), e.getKey().replaceFirst("@.*", ""));
         }
       }
     } catch (Exception ignored) { // no plugins, or a file format this does not know: the other commands still show
     }
     return names;
+  }
+
+  // .claude-plugin/plugin.json: name is the prefix (the marketplace may list the plugin under another), commands replaces
+  // the commands/ folder, skills adds to the skills/ folder. listed: the plugin's name in installed_plugins.json
+  private static void plugin(Map<String, String> names, Path root, String listed) {
+    JsonObject m = new JsonObject();
+    try {
+      m = JsonParser.parseString(read(root.resolve(".claude-plugin/plugin.json"))).getAsJsonObject();
+    } catch (Exception ignored) { // no manifest: the default folders under the listed name
+    }
+    String name = NAME.matcher(text(m, "name")).matches() ? text(m, "name") : listed;
+    if (!NAME.matcher(name).matches()) return;
+    String prefix = name + ":";
+    JsonElement commands = m.get("commands");
+    if (commands == null) commands(names, root.resolve("commands"), prefix);
+    else if (commands.isJsonObject()) { // each key is a command name
+      for (String k : commands.getAsJsonObject().keySet()) if (NAME.matcher(k).matches()) names.putIfAbsent(prefix + k, "");
+    } else for (Path p : paths(root, commands)) commands(names, p, prefix);
+    skills(names, root.resolve("skills"), prefix, "");
+    if (Files.isRegularFile(root.resolve("SKILL.md"))) skills(names, root, prefix, name); // one skill at the plugin's root
+    for (Path p : paths(root, m.get("skills"))) skills(names, p, prefix, p.equals(root.normalize()) ? name : "");
+  }
+
+  // A path or an array of paths of a manifest, kept only while inside the plugin's folder
+  private static List<Path> paths(Path root, JsonElement e) {
+    List<Path> out = new ArrayList<>();
+    if (e == null) return out;
+    for (JsonElement p : e.isJsonArray() ? e.getAsJsonArray() : List.of(e)) {
+      if (!p.isJsonPrimitive()) continue;
+      Path path = root.resolve(p.getAsString()).normalize();
+      if (path.startsWith(root.normalize())) out.add(path);
+    }
+    return out;
   }
 
   /**
@@ -96,7 +128,14 @@ final class SlashCommands {
           String n = e.getAsString();
           if (!n.matches(NAME + "(:" + NAME + ")*")) continue;
           int i = content.indexOf("\n- " + n + ": ");
-          out.put(n, i < 0 ? "" : content.substring(i + n.length() + 5, content.indexOf('\n', i + 1)).strip());
+          if (i >= 0) {
+            out.put(n, content.substring(i + n.length() + 5, content.indexOf('\n', i + 1)).strip());
+            continue;
+          }
+          // "- ship-local (ship): …": the name in brackets is the one the / menu shows and you type
+          var alias = java.util.regex.Pattern.compile("\n- " + java.util.regex.Pattern.quote(n) + " \\(([^)\n]+)\\): ([^\n]*)").matcher(content);
+          if (!alias.find()) out.put(n, "");
+          else if (alias.group(1).matches(NAME + "(:" + NAME + ")*")) out.put(alias.group(1), alias.group(2).strip());
         }
       } catch (Exception ignored) { // a line cut off at the end of the head, or one that only quotes the words
       }
@@ -116,7 +155,6 @@ final class SlashCommands {
     return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsString() : "";
   }
 
-  // commands/<name>.md and skills/<name>/SKILL.md; a skill that says user-invocable: false is not typed by you
   // A name is typed into the agent on Enter: a file named by someone else's repository must not carry spaces or line breaks
   private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
@@ -133,30 +171,61 @@ final class SlashCommands {
   }
 
   private static void add(Map<String, String> names, Path dir, String prefix) {
-    for (Path f : list(dir.resolve("commands"))) {
-      String n = f.getFileName().toString();
-      try {
-        String name = n.endsWith(".md") ? n.substring(0, n.length() - 3) : "";
-        if (NAME.matcher(name).matches()) names.put(prefix + name, description(read(f)));
-      } catch (Exception ignored) { // unreadable: not offered
-      }
+    commands(names, dir.resolve("commands"), prefix);
+    skills(names, dir.resolve("skills"), prefix, "");
+  }
+
+  // One .md file, or a folder of them: commands/frontend/component.md is typed /frontend:component
+  private static void commands(Map<String, String> names, Path path, String prefix) {
+    if (Files.isRegularFile(path)) {
+      command(names, path.getFileName().toString(), path, prefix);
+      return;
     }
-    for (Path d : list(dir.resolve("skills"))) {
-      try {
-        String text = NAME.matcher(d.getFileName().toString()).matches() ? read(d.resolve("SKILL.md")) : null;
-        if (text != null && !text.matches("(?s)---.*?\\buser-invocable:\\s*false\\b.*?\\n---.*")) names.put(prefix + d.getFileName(), description(text));
-      } catch (Exception ignored) { // not a skill folder
-      }
+    try (Stream<Path> s = Files.walk(path, 5)) { // links to folders are not followed
+      for (Path f : s.limit(5000).toList()) command(names, path.relativize(f).toString().replace(java.io.File.separatorChar, ':'), f, prefix);
+    } catch (Exception ignored) { // no such folder
     }
   }
 
-  private static final java.util.regex.Pattern DESCRIPTION = java.util.regex.Pattern.compile("(?s)\\A---\\R(?:.*?\\R)??description:[ \t]*([^\\r\\n]*)\\R.*?^---", java.util.regex.Pattern.MULTILINE);
+  private static void command(Map<String, String> names, String file, Path f, String prefix) {
+    String name = file.endsWith(".md") ? file.substring(0, file.length() - 3) : "";
+    try {
+      if (name.matches(NAME + "(:" + NAME + ")*")) names.put(prefix + name, description(read(f)));
+    } catch (Exception ignored) { // unreadable, or a folder named x.md: not offered
+    }
+  }
+
+  // A folder that holds SKILL.md, or a folder of such folders. alone: the name of a skill that is the folder itself and
+  // has no name: of its own ("" for a folder of skills: then the skill's own folder names it)
+  private static void skills(Map<String, String> names, Path dir, String prefix, String alone) {
+    if (Files.isRegularFile(dir.resolve("SKILL.md"))) skill(names, dir, prefix, alone.isEmpty() ? dir.getFileName().toString() : alone);
+    else for (Path d : list(dir)) skill(names, d, prefix, d.getFileName().toString());
+  }
+
+  // The frontmatter's name: is what the / menu shows; the folder's name when it has none. user-invocable: false is not typed by you
+  private static void skill(Map<String, String> names, Path d, String prefix, String folder) {
+    try {
+      String text = read(d.resolve("SKILL.md"));
+      if (text.matches("(?s)---.*?\\buser-invocable:\\s*false\\b.*?\\n---.*")) return;
+      String name = field(text, "name");
+      if (!prefix.isEmpty() && name.startsWith(prefix)) name = name.substring(prefix.length()); // a name that carries the plugin's prefix already
+      if (!NAME.matcher(name).matches()) name = folder;
+      if (NAME.matcher(name).matches()) names.put(prefix + name, description(text));
+    } catch (Exception ignored) { // not a skill folder
+    }
+  }
+
+  /** A one-line key: of the frontmatter, without quotes; "" for none or a YAML block (> or |). */
+  static String field(String text, String key) {
+    var m = java.util.regex.Pattern.compile("(?s)\\A---\\R(?:.*?\\R)??" + key + ":[ \t]*([^\\r\\n]*)\\R.*?^---", java.util.regex.Pattern.MULTILINE).matcher(text);
+    String d = m.find() ? m.group(1).strip().replaceAll("^([\"'])(.*)\\1$", "$2") : "";
+    return d.matches("[>|][-+]?") ? "" : d;
+  }
 
   /** The description: line of the frontmatter, without quotes; else the first line of the text below it, without its #. */
   static String description(String text) {
-    var m = DESCRIPTION.matcher(text);
-    String d = m.find() ? m.group(1).strip().replaceAll("^([\"'])(.*)\\1$", "$2") : "";
-    if (!d.isEmpty() && !d.matches("[>|][-+]?")) return d;
+    String d = field(text, "description");
+    if (!d.isEmpty()) return d;
     return text.replaceFirst("(?s)\\A---\\R.*?\\R---[ \t]*(\\R|\\z)", "").lines().map(l -> l.replaceFirst("^#+", "").strip())
         .filter(l -> !l.isEmpty()).findFirst().orElse("");
   }
