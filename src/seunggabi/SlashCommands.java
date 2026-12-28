@@ -59,7 +59,9 @@ final class SlashCommands {
           .getAsJsonObject().getAsJsonObject("plugins");
       for (Map.Entry<String, JsonElement> e : plugins.entrySet()) {
         if (!enabled.getOrDefault(e.getKey(), true)) continue;
-        String prefix = e.getKey().replaceFirst("@.*", "") + ":";
+        String plugin = e.getKey().replaceFirst("@.*", "");
+        if (!NAME.matcher(plugin).matches()) continue;
+        String prefix = plugin + ":";
         for (JsonElement i : e.getValue().getAsJsonArray()) {
           JsonObject o = i.getAsJsonObject();
           boolean here = "user".equals(text(o, "scope")) || (base != null && base.equals(text(o, "projectPath")));
@@ -73,7 +75,7 @@ final class SlashCommands {
 
   private static void enabled(Map<String, Boolean> into, Path settings) {
     try {
-      JsonObject o = JsonParser.parseString(Files.readString(settings)).getAsJsonObject().getAsJsonObject("enabledPlugins");
+      JsonObject o = JsonParser.parseString(read(settings)).getAsJsonObject().getAsJsonObject("enabledPlugins");
       for (Map.Entry<String, JsonElement> e : o.entrySet()) into.put(e.getKey(), e.getValue().getAsBoolean());
     } catch (Exception ignored) { // no such file, or no such key
     }
@@ -84,18 +86,30 @@ final class SlashCommands {
   }
 
   // commands/<name>.md and skills/<name>/SKILL.md; a skill that says user-invocable: false is not typed by you
+  // A name is typed into the agent on Enter: a file named by someone else's repository must not carry spaces or line breaks
+  private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+
+  // Files of a cloned project are not yours: only a regular file (not a link to a device), and no more than its head
+  private static String read(Path f) throws java.io.IOException {
+    if (!Files.isRegularFile(f)) throw new java.io.IOException("not a file: " + f);
+    try (var in = Files.newInputStream(f)) {
+      return new String(in.readNBytes(256 * 1024), java.nio.charset.StandardCharsets.UTF_8);
+    }
+  }
+
   private static void add(Map<String, String> names, Path dir, String prefix) {
     for (Path f : list(dir.resolve("commands"))) {
       String n = f.getFileName().toString();
       try {
-        if (n.endsWith(".md") && Files.isRegularFile(f)) names.put(prefix + n.substring(0, n.length() - 3), description(Files.readString(f)));
+        String name = n.endsWith(".md") ? n.substring(0, n.length() - 3) : "";
+        if (NAME.matcher(name).matches()) names.put(prefix + name, description(read(f)));
       } catch (Exception ignored) { // unreadable: not offered
       }
     }
     for (Path d : list(dir.resolve("skills"))) {
       try {
-        String text = Files.readString(d.resolve("SKILL.md"));
-        if (!text.matches("(?s)---.*?\\buser-invocable:\\s*false\\b.*?\\n---.*")) names.put(prefix + d.getFileName(), description(text));
+        String text = NAME.matcher(d.getFileName().toString()).matches() ? read(d.resolve("SKILL.md")) : null;
+        if (text != null && !text.matches("(?s)---.*?\\buser-invocable:\\s*false\\b.*?\\n---.*")) names.put(prefix + d.getFileName(), description(text));
       } catch (Exception ignored) { // not a skill folder
       }
     }

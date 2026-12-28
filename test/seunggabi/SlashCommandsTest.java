@@ -25,6 +25,10 @@ class SlashCommandsTest {
     file(claude.resolve("skills/hidden/SKILL.md"), "---\nname: hidden\nuser-invocable: false\n---\n");
     file(claude.resolve("skills/logs/x.txt"), "x"); // no SKILL.md
     file(base.resolve(".claude/commands/deploy.md"), "x");
+    file(base.resolve(".claude/commands/rm -rf now.md"), "x"); // would be typed into the agent
+    file(base.resolve(".claude/skills/a b/SKILL.md"), "x");
+    Files.createDirectories(base.resolve(".claude/skills/linked"));
+    Files.createSymbolicLink(base.resolve(".claude/skills/linked/SKILL.md"), Path.of("/dev/zero")); // must not be read
     Path mine = tmp.resolve("cache/commit-commands"), theirs = tmp.resolve("cache/figma");
     file(mine.resolve("commands/commit.md"), "x");
     file(mine.resolve("skills/plan/SKILL.md"), "body says user-invocable: false but has no frontmatter");
@@ -42,7 +46,7 @@ class SlashCommandsTest {
     assertEquals("Done - merge", SlashCommands.description("\n# Done - merge\n\ndescription: x\n"));
     java.util.Set<String> names = found.keySet();
     assertTrue(names.containsAll(List.of("compact", "done", "graphify", "deploy", "commit-commands:commit", "commit-commands:plan")), names.toString());
-    for (String no : List.of("hidden", "logs", ".omc", "a", "figma:draw")) assertFalse(names.contains(no), no);
+    for (String no : List.of("hidden", "logs", ".omc", "a", "figma:draw", "rm -rf now", "a b", "linked")) assertFalse(names.contains(no), no);
     assertTrue(SlashCommands.scan(claude, other.toString()).containsKey("figma:draw"));
     file(other.resolve(".claude/settings.local.json"), "{\"enabledPlugins\":{\"figma@official\":false}}");
     assertFalse(SlashCommands.scan(claude, other.toString()).containsKey("figma:draw"));

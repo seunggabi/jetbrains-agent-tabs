@@ -187,7 +187,8 @@ final class ChatRoom extends JPanel {
           case KeyEvent.VK_TAB -> complete();
           case KeyEvent.VK_ENTER -> {
             // As in Claude Code: Enter runs the highlighted command (the field's own Enter sends it), Tab only fills it in
-            if (!e.isShiftDown() && commands.getSelectedValue() != null) field.setText(commands.getSelectedValue());
+            if (!e.isShiftDown() && commands.getSelectedValue() != null && SlashCommands.typing(commands.getSelectedValue()))
+              field.setText(commands.getSelectedValue());
             return;
           }
           default -> {
