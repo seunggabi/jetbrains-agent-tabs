@@ -56,12 +56,27 @@ class SlashCommandsTest {
   }
 
   @Test
+  void listedReadsTheSessionsOwnSkillList() {
+    String line = "{\"type\":\"attachment\",\"attachment\":{\"type\":\"skill_listing\",\"content\":"
+        + "\"- loop: Run a prompt on an interval\\n- a:docx: Word files\\n- ship-local (ship): Push it\","
+        + "\"names\":[\"loop\",\"a:docx\",\"ship-local\",\"bad name\",\"x:\"]}}";
+    String quoted = "{\"type\":\"user\",\"text\":\"grep \\\"type\\\":\\\"skill_listing\\\"\"}";
+    String cut = line.substring(0, line.length() / 2);
+    assertEquals(java.util.Map.of("loop", "Run a prompt on an interval", "a:docx", "Word files", "ship-local", ""),
+        SlashCommands.listed("{\"type\":\"user\"}\n" + quoted + "\n" + line + "\n" + cut));
+    assertEquals(java.util.Map.of(), SlashCommands.listed(""));
+  }
+
+  @Test
   void matchingOnlyWhileTheNameIsTyped() {
     List<String> all = List.of("compact", "done", "omc:plan", "plan-b", "replan");
     assertEquals(List.of("omc:plan", "plan-b", "replan"), SlashCommands.matching(all, "/pl"));
     assertEquals(all, SlashCommands.matching(all, "/"));
     assertEquals(List.of("plan", "omc:plan", "plan-b"), SlashCommands.matching(List.of("omc:plan", "plan", "plan-b"), "/plan"));
     assertEquals(List.of("done"), SlashCommands.matching(all, "/DO"));
+    assertTrue(SlashCommands.begins("omc:plan", "/PL"));
+    assertTrue(SlashCommands.begins("omc:plan", "/omc:p"));
+    assertFalse(SlashCommands.begins("replan", "/pl")); // listed, but Enter must not run it
     assertEquals(List.of(), SlashCommands.matching(all, "/done now"));
     assertEquals(List.of(), SlashCommands.matching(all, "/done\n"));
     assertEquals(List.of(), SlashCommands.matching(all, "say /done"));

@@ -182,11 +182,15 @@ final class ChatRoom extends JPanel {
         int i = commands.getSelectedIndex(), n = hinted.size();
         switch (e.getKeyCode()) {
           case KeyEvent.VK_DOWN -> pick((i + 1) % n);
-          case KeyEvent.VK_UP -> pick((i + n - 1) % n);
+          case KeyEvent.VK_UP -> pick(i <= 0 ? n - 1 : i - 1);
           case KeyEvent.VK_ESCAPE -> hint(List.of());
-          case KeyEvent.VK_TAB -> complete();
+          case KeyEvent.VK_TAB -> {
+            if (i < 0) pick(0);
+            else complete();
+          }
           case KeyEvent.VK_ENTER -> {
-            // As in Claude Code: Enter runs the highlighted command (the field's own Enter sends it), Tab only fills it in
+            // As in Claude Code: Enter runs the highlighted command (the field's own Enter sends it), Tab only fills it in;
+            // with none highlighted (a typo) what you typed is sent
             if (!e.isShiftDown() && commands.getSelectedValue() != null && SlashCommands.typing(commands.getSelectedValue()))
               field.setText(commands.getSelectedValue());
             return;
@@ -367,15 +371,18 @@ final class ChatRoom extends JPanel {
   }
 
   private void hint(List<String> next) {
-    if (next.equals(hinted)) return;
-    boolean end = atEnd();
-    hinted = next;
-    commands.setListData(next.toArray(String[]::new));
-    commands.setVisibleRowCount(Math.min(8, next.size()));
-    pick(0);
-    hints.setVisible(!next.isEmpty());
-    revalidate();
-    if (end) toEnd();
+    if (!next.equals(hinted)) {
+      boolean end = atEnd();
+      hinted = next;
+      commands.setListData(next.toArray(String[]::new));
+      commands.setVisibleRowCount(Math.min(8, next.size()));
+      hints.setVisible(!next.isEmpty());
+      revalidate();
+      if (end) toEnd();
+    }
+    // Only a name you are typing is highlighted: a command that merely contains the letters must not run on Enter
+    if (!next.isEmpty() && SlashCommands.typing(field.getText()) && SlashCommands.begins(next.get(0).substring(1), field.getText())) pick(0);
+    else commands.clearSelection();
   }
 
   private void pick(int i) {

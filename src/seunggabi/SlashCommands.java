@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
@@ -39,7 +40,14 @@ final class SlashCommands {
     String key = base == null ? "" : base;
     Cached c = CACHE.get(key);
     if (c == null || System.currentTimeMillis() - c.at > 60_000) {
-      c = new Cached(System.currentTimeMillis(), scan(Path.of(System.getProperty("user.home"), ".claude"), base));
+      Map<String, String> names = scan(Path.of(System.getProperty("user.home"), ".claude"), base);
+      try {
+        Optional<Path> f = ClaudeSessions.transcript(base);
+        // shortcut: the list is written when a session starts, so only the head is read; read on if Claude Code moves it
+        if (f.isPresent()) listed(read(f.get(), 4 << 20)).forEach((k, v) -> names.merge(k, v, (disk, said) -> disk.isEmpty() ? said : disk));
+      } catch (Exception ignored) { // no transcript yet: the folders' commands still show
+      }
+      c = new Cached(System.currentTimeMillis(), names);
       CACHE.put(key, c);
     }
     return c.names;
@@ -73,6 +81,29 @@ final class SlashCommands {
     return names;
   }
 
+  /**
+   * The skills a session listed when it started, from its transcript: Claude Code's bundled ones (/code-review, /loop) are
+   * in no folder. Name → description ("" when the list gives none).
+   */
+  static Map<String, String> listed(String transcript) {
+    Map<String, String> out = new java.util.TreeMap<>();
+    for (String line : transcript.split("\n")) {
+      if (!line.contains("\"type\":\"skill_listing\"")) continue;
+      try {
+        JsonObject a = JsonParser.parseString(line).getAsJsonObject().getAsJsonObject("attachment");
+        String content = "\n" + text(a, "content") + "\n";
+        for (JsonElement e : a.getAsJsonArray("names")) {
+          String n = e.getAsString();
+          if (!n.matches(NAME + "(:" + NAME + ")*")) continue;
+          int i = content.indexOf("\n- " + n + ": ");
+          out.put(n, i < 0 ? "" : content.substring(i + n.length() + 5, content.indexOf('\n', i + 1)).strip());
+        }
+      } catch (Exception ignored) { // a line cut off at the end of the head, or one that only quotes the words
+      }
+    }
+    return out;
+  }
+
   private static void enabled(Map<String, Boolean> into, Path settings) {
     try {
       JsonObject o = JsonParser.parseString(read(settings)).getAsJsonObject().getAsJsonObject("enabledPlugins");
@@ -91,9 +122,13 @@ final class SlashCommands {
 
   // Files of a cloned project are not yours: only a regular file (not a link to a device), and no more than its head
   private static String read(Path f) throws java.io.IOException {
+    return read(f, 256 * 1024);
+  }
+
+  private static String read(Path f, int max) throws java.io.IOException {
     if (!Files.isRegularFile(f)) throw new java.io.IOException("not a file: " + f);
     try (var in = Files.newInputStream(f)) {
-      return new String(in.readNBytes(256 * 1024), java.nio.charset.StandardCharsets.UTF_8);
+      return new String(in.readNBytes(max), java.nio.charset.StandardCharsets.UTF_8);
     }
   }
 
@@ -139,6 +174,12 @@ final class SlashCommands {
     return text.startsWith("/") && text.chars().noneMatch(Character::isWhitespace);
   }
 
+  /** True when the name, or its part after a plugin's "name:", begins with what is typed after the slash. */
+  static boolean begins(String name, String typed) {
+    String l = name.toLowerCase(), q = typed.substring(1).toLowerCase();
+    return l.startsWith(q) || l.substring(l.indexOf(':') + 1).startsWith(q);
+  }
+
   /** The name that is typed whole, then names that begin with it (also after a plugin's "name:"), then names that contain it. */
   static List<String> matching(java.util.Collection<String> all, String typed) {
     if (!typing(typed)) return List.of();
@@ -147,7 +188,7 @@ final class SlashCommands {
     for (String n : all) {
       String l = n.toLowerCase();
       if (l.equals(q)) first.add(0, n); // Enter must send what you typed, not a longer name sorted before it
-      else if (l.startsWith(q) || l.substring(l.indexOf(':') + 1).startsWith(q)) first.add(n);
+      else if (begins(n, typed)) first.add(n);
       else if (l.contains(q)) rest.add(n);
     }
     first.addAll(rest);
