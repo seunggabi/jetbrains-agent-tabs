@@ -65,6 +65,7 @@ final class ProjectTabs {
     timer = new Timer(1000, e -> {
       long now = System.currentTimeMillis();
       if (mouseDown()) lastPress = now;
+      watchFlags();
       if (!busy && quiet(Math.min(IdeEventQueue.getInstance().getIdleTime(), now - lastPress))) sortAll();
       notifyIfIdle();
     });
@@ -207,6 +208,49 @@ final class ProjectTabs {
     return Boolean.TRUE.equals(f.getRootPane().getClientProperty("Idea.Is.In.FullScreen.Mode.Now"));
   }
 
+  private static Set<ID> flagged(List<Tab> tabs) {
+    Set<ID> out = new HashSet<>();
+    for (Tab t : tabs) if (t.window() != null && ideFullScreen(t.frame())) out.add(t.window());
+    return out;
+  }
+
+  /** When each flagged window was first seen out of full screen. */
+  private static final Map<ID, Long> outSince = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Is a flagged window still in, or still leaving, full screen? IntelliJ also sets its flag from the saved state and
+   * clears it only on that tab's own didExit, which a background tab may never get: the flag then stays for good and
+   * blocked every sort. So it counts only for FULL_SCREEN_WAIT_MS after the window's own bit was first seen clear.
+   */
+  static boolean closing(ID window, long styleMask, long now) {
+    if (fullScreen(styleMask)) {
+      outSince.remove(window);
+      return true;
+    }
+    Long since = outSince.putIfAbsent(window, now);
+    return since == null || !waitedTooLong(now - since);
+  }
+
+  /** EDT, every second: a flagged window seen in full screen starts its wait over, whether or not a sort is tried meanwhile. */
+  private static void watchFlags() {
+    if (!SystemInfo.isMac) return;
+    Set<ID> flagged = flagged(openTabs());
+    outSince.keySet().retainAll(flagged); // closed windows, and a cleared flag
+    if (flagged.isEmpty()) return;
+    Foundation.executeOnMainThread(true, false, () -> {
+      try {
+        for (ID w : flagged) closing(w, Foundation.invoke(w, "styleMask").longValue(), System.currentTimeMillis());
+      } catch (RuntimeException e) {
+        LOG.debug("Reading full screen state failed", e);
+      }
+    });
+  }
+
+  /** A window that does not change is given up after the wait; a lagging flag expires by itself, so it gets one more wait. */
+  static boolean gaveUp(long elapsedMs, boolean windowsThere) {
+    return waitedTooLong(windowsThere ? elapsedMs / 2 : elapsedMs);
+  }
+
   /** Tell the user once per distinct blocked state, and only while they are not typing or moving the mouse. */
   static boolean shouldNotify(Set<String> pending, Set<String> shownFor, long idleMs, boolean busy) {
     return !busy && !pending.isEmpty() && !pending.equals(shownFor) && idleMs >= IDLE_MS;
@@ -284,25 +328,28 @@ final class ProjectTabs {
   private static void await(List<ID> windows, boolean on, String what, long since, Runnable then) {
     if (ApplicationManager.getApplication().isDisposed()) { busy = false; return; }
     retainOpen(windows); // a window closed meanwhile is never touched again
+    // on exit every tab shown in full screen leaves after the selected one, one by one: wait for all of them
+    Set<ID> flagged = on ? Set.of() : flagged(openTabs());
     Foundation.executeOnMainThread(true, false, () -> {
-      boolean there = true;
+      boolean there = true, closing = false;
       try {
         for (ID w : windows) there &= fullScreen(Foundation.invoke(w, "styleMask").longValue()) == on;
+        for (ID w : flagged) closing |= closing(w, Foundation.invoke(w, "styleMask").longValue(), System.currentTimeMillis());
       } catch (RuntimeException e) {
         LOG.warn("Reading full screen state failed", e);
         ApplicationManager.getApplication().invokeLater(() -> busy = false);
         return;
       }
-      boolean ok = there;
+      boolean ok = there, leaving = closing;
       ApplicationManager.getApplication().invokeLater(() -> {
-        // on exit every tab shown in full screen leaves after the selected one, one by one: wait for all of them
-        boolean leaving = !on && openTabs().stream().anyMatch(t -> ideFullScreen(t.frame()));
         if (ok && !on && !leaving) LOG.info("Full screen exit done at " + (System.currentTimeMillis() - since) + " ms");
         if (ok && !leaving) later(SETTLE_MS, () -> {
           try { then.run(); } catch (RuntimeException ex) { LOG.warn("Full screen follow-up failed", ex); busy = false; }
         });
-        else if (waitedTooLong(System.currentTimeMillis() - since)) {
-          LOG.info("Full screen " + what + " did not complete in " + FULL_SCREEN_WAIT_MS + " ms: nothing more is done");
+        else if (gaveUp(System.currentTimeMillis() - since, ok)) {
+          LOG.info("Full screen " + what + " did not complete in " + (System.currentTimeMillis() - since) + " ms ("
+              + (ok ? "IntelliJ still shows full screen in " + names(openTabs().stream().filter(t -> ideFullScreen(t.frame())).toList())
+                    : "the window did not change") + "): nothing more is done");
           busy = false;
         } else later(POLL_MS, () -> await(windows, on, what, since, then));
       });
@@ -377,7 +424,7 @@ final class ProjectTabs {
       } else {
         LOG.debug("reorder " + names(current) + " -> " + names(desired));
         open.incrementAndGet();
-        reorder(t.window(), desired, key, desired.stream().anyMatch(o -> ideFullScreen(o.frame())), why(current, desired, busy),
+        reorder(t.window(), desired, key, flagged(desired), why(current, desired, busy),
             desired.get(0).project(), done);
       }
     }
@@ -690,7 +737,7 @@ final class ProjectTabs {
   }
 
   // addTabbedWindow:ordered: moves a window that is already in the group; the selected tab is restored after
-  private static void reorder(ID anyWindow, List<Tab> desired, String key, boolean ideFullScreen, String why, Project owner, Runnable done) {
+  private static void reorder(ID anyWindow, List<Tab> desired, String key, Set<ID> flagged, String why, Project owner, Runnable done) {
     List<ID> ids = new ArrayList<>();
     for (Tab t : desired) ids.add(t.window());
     Foundation.executeOnMainThread(true, false, () -> { try {
@@ -706,7 +753,7 @@ final class ProjectTabs {
       ID windows = Foundation.invoke(group, "windows");
       int n = Foundation.invoke(windows, "count").intValue();
       Set<ID> live = new HashSet<>();
-      boolean fs = false;
+      boolean fs = false, closing = false;
       for (int i = 0; i < n; i++) {
         ID w = Foundation.invoke(windows, "objectAtIndex:", (long) i);
         live.add(w);
@@ -720,8 +767,9 @@ final class ProjectTabs {
           ApplicationManager.getApplication().invokeLater(() -> { force = true; if (full) pending.add(key); }); // sort again once it can, not only on the next tab change
           return;
         }
+        closing |= flagged.contains(w) && closing(w, mask, System.currentTimeMillis());
       }
-      if (ideFullScreen) {
+      if (closing) {
         LOG.debug("reorder skipped: full screen is still closing");
         ApplicationManager.getApplication().invokeLater(() -> force = true);
         return;
