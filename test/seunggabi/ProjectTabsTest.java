@@ -123,6 +123,8 @@ class ProjectTabsTest {
     assertTrue(ProjectTabs.waitedTooLong(3000));
   }
 
+  // the window ID type loads the native library, which the Linux CI image does not have
+  @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.MAC)
   @Test void staleFullScreenFlagStopsBlockingAfterTheWait() {
     com.intellij.ui.mac.foundation.ID w = new com.intellij.ui.mac.foundation.ID(424242);
     assertTrue(ProjectTabs.closing(w, 1L << 14, 0), "still in full screen");
