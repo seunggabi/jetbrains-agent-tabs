@@ -123,6 +123,22 @@ class ProjectTabsTest {
     assertTrue(ProjectTabs.waitedTooLong(3000));
   }
 
+  @Test void staleFullScreenFlagStopsBlockingAfterTheWait() {
+    com.intellij.ui.mac.foundation.ID w = new com.intellij.ui.mac.foundation.ID(424242);
+    assertTrue(ProjectTabs.closing(w, 1L << 14, 0), "still in full screen");
+    assertTrue(ProjectTabs.closing(w, 0, 1000), "just left: the exit animation may still run");
+    assertTrue(ProjectTabs.closing(w, 0, 3999));
+    assertFalse(ProjectTabs.closing(w, 0, 4000), "windowed for 3 s: the flag is stale");
+    assertTrue(ProjectTabs.closing(w, 1L << 14, 5000), "full screen again");
+    assertTrue(ProjectTabs.closing(w, 0, 5001), "the wait starts over");
+  }
+
+  @Test void laggingFlagGetsOneMoreWaitBeforeGivingUp() {
+    assertTrue(ProjectTabs.gaveUp(3000, false), "the window never changed");
+    assertFalse(ProjectTabs.gaveUp(3000, true), "the flag expires just after this");
+    assertTrue(ProjectTabs.gaveUp(6000, true));
+  }
+
   @Test void automaticSortWaitsForQuietInput() {
     assertFalse(ProjectTabs.quiet(1499), "a drag may still be in progress");
     assertTrue(ProjectTabs.quiet(1500));
