@@ -48,10 +48,10 @@ final class ClaudeSessions {
 
   private ClaudeSessions() {}
 
-  /** A session's claude-dashboard state and the epoch second it entered it (0 when not given). */
+  /** A session's agent9s state and the epoch second it entered it (0 when not given). */
   record DashState(String state, long since) {}
 
-  /** claude-dashboard's per-session state (tmux option @claude_state, set by `claude-dashboard hook`) by session path. */
+  /** agent9s's per-session state (tmux option @claude_state, set by `agent9s hook`) by session path. */
   private static volatile java.util.Map<String, DashState> states = java.util.Map.of();
 
   /** Re-reads every tmux session's @claude_state; run every 2 s off the EDT. */
@@ -97,7 +97,7 @@ final class ClaudeSessions {
     return "waiting".equals(st) ? 2 : "active".equals(st) ? 1 : 0;
   }
 
-  /** ❓ / ⏳ / ✓ from claude-dashboard for the project, or null when no session of it reports a state. */
+  /** ❓ / ⏳ / ✓ from agent9s for the project, or null when no session of it reports a state. */
   static String dashboardStatus(String basePath) {
     DashState d = find(states, basePath);
     return d == null ? null : mark(d.state());
@@ -118,11 +118,11 @@ final class ClaudeSessions {
     return null;
   }
 
-  /** claude-dashboard names its tmux sessions with this prefix (cd-&lt;name or path&gt;). */
+  /** agent9s names its tmux sessions with this prefix (cd-&lt;name or path&gt;). */
   static final String SESSION_PREFIX = "cd-";
 
   /**
-   * Whether a claude-dashboard tmux session runs in the project folder (any state, also none yet): one-shot
+   * Whether an agent9s tmux session runs in the project folder (any state, also none yet): one-shot
    * `tmux list-sessions`, off the EDT. False without tmux or on any error.
    */
   static boolean sessionExists(String basePath) {
@@ -136,7 +136,7 @@ final class ClaudeSessions {
     }
   }
 
-  /** `tmux list-sessions -F '#{session_name}\t#{session_path}'` output has a claude-dashboard session at one of paths. */
+  /** `tmux list-sessions -F '#{session_name}\t#{session_path}'` output has an agent9s session at one of paths. */
   static boolean hasSession(String text, Set<String> paths) {
     for (String line : text.split("\n")) {
       String[] f = line.split("\t", 2);
@@ -145,7 +145,7 @@ final class ClaudeSessions {
     return false;
   }
 
-  /** Epoch seconds since claude-dashboard reports the project as waiting for input; 0 when not waiting or unknown. */
+  /** Epoch seconds since agent9s reports the project as waiting for input; 0 when not waiting or unknown. */
   static long waitingSince(String basePath) {
     DashState d = find(states, basePath);
     return d != null && "waiting".equals(d.state()) ? d.since() : 0;

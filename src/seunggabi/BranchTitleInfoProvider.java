@@ -36,7 +36,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
     boolean compactHinted;
     int tick;
     long unseenSince; // when ● was set (ms), so the oldest unseen tab can be found
-    long waitingSince; // when ❓ began (ms): claude-dashboard's epoch, else first seen here
+    long waitingSince; // when ❓ began (ms): agent9s's epoch, else first seen here
     long statusSince; // when the status last changed (ms), counted from the IDE start
     volatile PullRequests.Pr pr = PullRequests.Pr.NONE;
     volatile String prBranch; // branch the last PR read was for
@@ -293,7 +293,7 @@ public final class BranchTitleInfoProvider implements ProjectActivity {
   static String status(Project p) {
     ToolWindow tw = ToolWindowManager.getInstance(p).getToolWindow("Terminal");
     if (tw == null) return "✓";
-    String dash = ClaudeSessions.dashboardStatus(p.getBasePath()); // claude-dashboard hooks, no terminal title setup needed
+    String dash = ClaudeSessions.dashboardStatus(p.getBasePath()); // agent9s hooks, no terminal title setup needed
     if (dash != null) return dash;
     List<String> names = new java.util.ArrayList<>();
     for (Content c : tw.getContentManager().getContents()) names.add(c.getDisplayName());

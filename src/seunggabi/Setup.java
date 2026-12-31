@@ -21,15 +21,18 @@ import kotlin.coroutines.Continuation;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
- * One-click setup: notifications that install claude-dashboard, run its hook setup, and introduce the shortcuts. Each
+ * One-click setup: notifications that install agent9s (formerly claude-dashboard), run its hook setup, and introduce the shortcuts. Each
  * action only runs when the user clicks it; commands run in a visible terminal tab.
  */
 public final class Setup implements ProjectActivity {
   /** Bump to show the getting-started notification again; not the plugin version. */
   static final String VERSION = "1.0.0";
   private static final String WELCOMED = "branch.tab.welcomed";
+  // the repository and the Homebrew formula still have the old name
   private static final String REPO = "https://github.com/seunggabi/claude-dashboard";
   private static final String TABBING = "AppleWindowTabbingMode";
   /** An action that Project Window Tabs (plugin id seunggabi.window-tabs) registers: present only while it is installed and enabled. */
@@ -55,14 +58,18 @@ public final class Setup implements ProjectActivity {
   static final String LINUXBREW = "/home/linuxbrew/.linuxbrew/bin";
 
   /**
-   * claude-dashboard's path, or null. Here (not in AgentStarter) so it works without the terminal plugin. Never on
+   * The path of agent9s, else of claude-dashboard (its name up to v0.27.1), or null. Here (not in AgentStarter) so it works without the terminal plugin. Never on
    * Windows: it needs tmux, which runs only inside WSL there, out of the IDE's reach.
    */
   static String dashboard() {
     if (SystemInfo.isWindows) return null;
-    String home = System.getProperty("user.home");
-    return executable(new String[]{"/opt/homebrew/bin/claude-dashboard", "/usr/local/bin/claude-dashboard",
-        home + "/.local/bin/claude-dashboard", home + "/go/bin/claude-dashboard", LINUXBREW + "/claude-dashboard"});
+    return executable(dashboardCandidates(System.getProperty("user.home")));
+  }
+
+  /** Where agent9s may be, then the same folders for the old name: newer versions install both, older ones only the old. */
+  static String[] dashboardCandidates(String home) {
+    String[] dirs = {"/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", home + "/go/bin", LINUXBREW};
+    return Stream.of("agent9s", "claude-dashboard").flatMap(name -> Stream.of(dirs).map(d -> d + "/" + name)).toArray(String[]::new);
   }
 
   static String brew() {
@@ -91,28 +98,36 @@ public final class Setup implements ProjectActivity {
     return null;
   }
 
-  /** claude-dashboard's hooks are in ~/.claude/settings.json once `claude-dashboard setup` ran. */
+  private static final Pattern HOOK = Pattern.compile("(agent9s|claude-dashboard) hook");
+
+  /** The hooks are in ~/.claude/settings.json once `agent9s setup` (or `claude-dashboard setup`) ran. */
   static boolean hooked() {
     try {
-      return Files.readString(Path.of(System.getProperty("user.home"), ".claude", "settings.json")).contains("claude-dashboard hook");
+      return hooked(Files.readString(Path.of(System.getProperty("user.home"), ".claude", "settings.json")));
     } catch (IOException e) {
       return false;
     }
   }
 
+  /** Claude Code's settings call the hook by either name: agent9s setup renames the hooks of an older version. */
+  static boolean hooked(String settings) {
+    return HOOK.matcher(settings).find();
+  }
+
   /**
    * Once per IDE session: Install runs brew in a terminal tab, or opens the project page without Homebrew. Not on
-   * Windows, where claude-dashboard (tmux) needs WSL; terminal titles give ⏳ / ✓ there.
+   * Windows, where agent9s (tmux) needs WSL; terminal titles give ⏳ / ✓ there.
    */
   static synchronized void dashboardMissing(Project p) {
     if (missingShown || p.isDisposed() || SystemInfo.isWindows) return;
     missingShown = true;
     String brew = brew();
-    Notification n = new Notification("Agent Tabs", "claude-dashboard is not installed",
-        "It gives each project tab a tmux Claude session: ⏳ / ❓ / ✓ in the title, context and /compact in Project Tabs.",
+    Notification n = new Notification("Agent Tabs", "agent9s is not installed",
+        "agent9s (formerly claude-dashboard) gives each project tab a tmux Claude session: ⏳ / ❓ / ✓ in the title, context and /compact in Project Tabs.",
         NotificationType.INFORMATION);
     n.addAction(NotificationAction.createSimpleExpiring(brew != null ? "Install" : "Open install page", () -> {
       if (brew == null) BrowserUtil.browse(REPO);
+      // the old command: every version has it, agent9s only those after v0.27.1
       else terminal(p, "'" + brew + "' install seunggabi/tap/claude-dashboard && claude-dashboard setup");
     }));
     n.notify(p);
@@ -121,8 +136,9 @@ public final class Setup implements ProjectActivity {
   static synchronized void hookMissing(Project p, String dash) {
     if (hookShown || p.isDisposed()) return;
     hookShown = true;
-    Notification n = new Notification("Agent Tabs", "claude-dashboard hooks are not set up",
-        "Run <code>claude-dashboard setup</code> once so the tabs show when Claude works (⏳) or waits for you (❓).",
+    String name = Path.of(dash).getFileName().toString(); // the command this user has: agent9s or claude-dashboard
+    Notification n = new Notification("Agent Tabs", name + " hooks are not set up",
+        "Run <code>" + name + " setup</code> once so the tabs show when Claude works (⏳) or waits for you (❓).",
         NotificationType.INFORMATION);
     n.addAction(NotificationAction.createSimpleExpiring("Run setup", () -> terminal(p, "'" + dash + "' setup")));
     n.notify(p);

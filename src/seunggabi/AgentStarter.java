@@ -16,17 +16,17 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Starts the project's Claude Code session in a terminal tab: `claude-dashboard new` (tmux, attaches to the project's
- * session if one is running, else continues the folder's last conversation) when claude-dashboard is installed, else the command set in settings. Loaded only with the
+ * Starts the project's Claude Code session in a terminal tab: `agent9s new` (tmux, attaches to the project's
+ * session if one is running, else continues the folder's last conversation) when agent9s (or claude-dashboard, its old name) is installed, else the command set in settings. Loaded only with the
  * terminal plugin (branch-title-terminal.xml).
  */
 public final class AgentStarter implements ProjectActivity {
 
-  // Open project: run it right away when claude-dashboard is installed (setting, on by default)
+  // Open project: run it right away when agent9s is installed (setting, on by default)
   @Override public Object execute(Project p, Continuation<? super Unit> c) {
     // Never on its own in a project the user has not trusted: the agent would run its hooks and settings. Never in the
     // IDE's own welcome project (~/IdeaProjects/IdeaHome). Otherwise in a git repository, or in any folder that already
-    // has a claude-dashboard session (reattach after a restart); tmux is asked last, so git projects never spawn it
+    // has an agent9s session (reattach after a restart); tmux is asked last, so git projects never spawn it
     if (AdvancedSettings.getBoolean("branch.tab.agent.autostart") && Setup.dashboard() != null
         && com.intellij.ide.trustedProjects.TrustedProjects.isProjectTrusted(p)) {
       String base = p.getBasePath();
@@ -39,7 +39,7 @@ public final class AgentStarter implements ProjectActivity {
     return Unit.INSTANCE;
   }
 
-  /** Autostart in a git repository or where a claude-dashboard session already runs, never in the welcome project. */
+  /** Autostart in a git repository or where an agent9s session already runs, never in the welcome project. */
   static boolean autostart(boolean gitRepo, boolean home, boolean sessionExists) {
     return !home && (gitRepo || sessionExists);
   }
@@ -61,7 +61,7 @@ public final class AgentStarter implements ProjectActivity {
   }
 
   /**
-   * `claude-dashboard new`; with an earlier conversation in the folder, `--args "-c"` so a new session continues it
+   * `agent9s new`; with an earlier conversation in the folder, `--args "-c"` so a new session continues it
    * (claude -c). An existing tmux session is attached to as before. Without a conversation -c would end at once.
    */
   static String command(String dash, boolean resume) {

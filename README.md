@@ -17,7 +17,7 @@ JetBrains IDE plugin that shows the agent status and branch in the project windo
 - Windows and Linux: each project stays its own window. Agent Tabs numbers the windows in the same order and switches between them. See [Platform support](#platform-support).
 - For a tab bar on Windows and Linux, add the companion plugin [Project Window Tabs](https://github.com/seunggabi/jetbrains-window-tabs).
 
-Pairs with [claude-dashboard](https://github.com/seunggabi/claude-dashboard). With it, opening a project starts a Claude Code session in tmux (see [Agent autostart](#agent-autostart)), and its state (working / waiting for you / done) shows on the tab. See [Agent status with claude-dashboard](#agent-status-with-claude-dashboard-recommended).
+Pairs with [agent9s](https://github.com/seunggabi/claude-dashboard), formerly claude-dashboard. With it, opening a project starts a Claude Code session in tmux (see [Agent autostart](#agent-autostart)), and its state (working / waiting for you / done) shows on the tab. See [Agent status with agent9s](#agent-status-with-agent9s-recommended).
 
 ```bash
 brew install seunggabi/tap/claude-dashboard && claude-dashboard setup
@@ -43,7 +43,7 @@ d ✓ release          a ⏳ feature/PROJ-123_add-login
 - `●` marks a tab that finished or waits for input and is not looked at yet.
 - `#123✓` is the pull request and its CI state.
 - `12📄` is the open editor count. It is opt-in.
-- Status comes from the tmux `@claude_state` set by claude-dashboard.
+- Status comes from the tmux `@claude_state` set by agent9s.
 - Without it, a terminal tab title that starts with `❓` or `⏳` sets the status. `❓` wins over `⏳`.
 - Without a Terminal tool window, the status is `✓`.
 
@@ -66,9 +66,9 @@ Non-matching or invalid regex falls back to the full branch name.
 | Tab sorting (release branches last) | Yes, in the merged window tab bar | No tab bar: the same order numbers the windows (shortcuts and Project Tabs rows) | Same as Windows |
 | Tab bar | macOS merged window tabs | With [Project Window Tabs](https://github.com/seunggabi/jetbrains-window-tabs): windows stacked in one place, a toolbar tab strip in the same order with `⏳/❓/✓ <branch>` | Same as Windows |
 | Switching keys | Cmd+1…9, Cmd+[ / ], Cmd+', Cmd+0, Cmd+T | Ctrl+Alt+1…8, Ctrl+Alt+9 last, Ctrl+Alt+[ / ], Ctrl+Alt+', Ctrl+Alt+0, Ctrl+Alt+` | Ctrl+Alt+1…3, Ctrl+Alt+[ / ], Ctrl+Alt+', Ctrl+Alt+0, Ctrl+Alt+` (4…9 unbound, see below) |
-| Agent state from claude-dashboard (tmux) | Yes | No: tmux and claude-dashboard need WSL, out of the IDE's reach; use terminal titles | Yes (tmux from the package manager or Linuxbrew) |
+| Agent state from agent9s (tmux) | Yes | No: tmux and agent9s need WSL, out of the IDE's reach; use terminal titles | Yes (tmux from the package manager or Linuxbrew) |
 | ⏳ / ✓ from terminal titles | Yes | Yes | Yes |
-| claude-dashboard install offer | Homebrew if installed, else a link | Not shown | Linuxbrew if installed, else a link |
+| agent9s install offer | Homebrew if installed, else a link | Not shown | Linuxbrew if installed, else a link |
 | "Open new project windows as tabs" setting | Yes | Hidden | Hidden |
 
 ### Windows and Linux keys
@@ -157,7 +157,7 @@ Columns: `#`, `Project`, `Branch`, `Status`, `PR`, `Claude` (model and context s
 | `🔵 done` | finished but not looked at yet (●) |
 | `🟢 idle` | ✓ |
 | `⚪ no agent` | tmux has no agent pane for the folder (only shells, or no pane); without tmux the tab stays `🟢 idle` |
-| `💤` | hibernated; followed by `🔴 waiting`, `🟡 working` or `🟢 idle` when claude-dashboard reports a state |
+| `💤` | hibernated; followed by `🔴 waiting`, `🟡 working` or `🟢 idle` when agent9s reports a state |
 
 | Mark | Meaning |
 |---|---|
@@ -281,14 +281,14 @@ Input:
 
 ### Agent autostart
 
-- With [`claude-dashboard`](https://github.com/seunggabi/claude-dashboard) installed (see [Setup](#setup-one-click)), opening a project runs `claude-dashboard new` in a terminal tab.
-- It applies to a git repository, or a folder that already has a claude-dashboard tmux session, so it reattaches after an IDE restart.
+- With [`agent9s`](https://github.com/seunggabi/claude-dashboard) installed (see [Setup](#setup-one-click)), opening a project runs `agent9s new` in a terminal tab.
+- It applies to a git repository, or a folder that already has an agent9s tmux session, so it reattaches after an IDE restart.
 - Autostart needs a trusted project and the Terminal plugin.
 - A new session continues the folder's last Claude Code conversation (`--args "-c"`) when `~/.claude/projects` has one. A setting turns this off.
 - A running tmux session is attached to as before.
 - Other folders without git are skipped. Start Agent still works there.
 - The IDE's `~/IdeaProjects/IdeaHome` welcome project is skipped too. It has no row, so Start Agent does nothing there.
-- Without claude-dashboard, `🤖 Start Agent` runs the **Agent command without claude-dashboard** setting (default `claude`).
+- Without agent9s, `🤖 Start Agent` runs the **Agent command without agent9s** setting (default `claude`).
 
 ## Setup (one click)
 
@@ -298,21 +298,23 @@ Input:
 - A notification titled `Agent Tabs` lists the shortcuts, with the buttons **Open settings** and **Open Project Tabs**.
 - It is shown once.
 
-### claude-dashboard
+### agent9s
 
-- Without claude-dashboard, a notification offers **Install**. A terminal tab runs:
+- agent9s is the new name of claude-dashboard. Its repository and Homebrew formula still have the old name.
+- The plugin runs `agent9s` when it is installed, else `claude-dashboard`. Versions up to v0.27.1 have only the old command; newer ones have both.
+- Without agent9s, a notification offers **Install**. A terminal tab runs:
 
 ```bash
 brew install seunggabi/tap/claude-dashboard && claude-dashboard setup
 ```
 
 - **Install** uses Homebrew on macOS or Linuxbrew on Linux.
-- Without Homebrew the button reads **Open install page** and opens the claude-dashboard page.
-- The offer is not shown on Windows, where claude-dashboard needs tmux inside WSL.
-- With claude-dashboard but without its hooks in `~/.claude/settings.json`, a notification offers **Run setup**. It runs this in a terminal tab:
+- Without Homebrew the button reads **Open install page** and opens the agent9s page.
+- The offer is not shown on Windows, where agent9s needs tmux inside WSL.
+- With agent9s but without its hooks (under either name) in `~/.claude/settings.json`, a notification offers **Run setup**. It runs this in a terminal tab (`claude-dashboard setup` up to v0.27.1):
 
 ```bash
-claude-dashboard setup
+agent9s setup
 ```
 
 ### Window tabs
@@ -381,9 +383,9 @@ Every setting is in both Settings → Tools → **Agent Tabs** and Settings → 
 | `branch.title.load` | Show open editor count in the title | off |
 | `branch.title.regex` | Branch regex | empty |
 | `branch.title.replacement` | Replacement | `$0` |
-| `branch.tab.agent.autostart` | Start claude-dashboard when a project opens | on |
+| `branch.tab.agent.autostart` | Start agent9s when a project opens | on |
 | `branch.tab.agent.continue` | Continue the last conversation in a new agent session | on |
-| `branch.tab.agent.command` | Agent command without claude-dashboard | `claude` |
+| `branch.tab.agent.command` | Agent command without agent9s | `claude` |
 | `branch.tab.shortcuts` | Project tab shortcuts | on |
 | `branch.tab.sort` | Move release-branch tabs to the back | on |
 | `branch.tab.sort.by.name` | Sort tabs by branch / name | on |
@@ -403,12 +405,12 @@ Every setting is in both Settings → Tools → **Agent Tabs** and Settings → 
 | `branch.tab.hibernate.release` | Hibernate only release-branch projects | on |
 | `branch.tab.hibernate.minutes` | Hibernate after (minutes) | 30 |
 
-## Agent status with claude-dashboard (recommended)
+## Agent status with agent9s (recommended)
 
-If agents run under [`claude-dashboard`](https://github.com/seunggabi/claude-dashboard), the plugin reads its per-session state (tmux `@claude_state`). No terminal title setup is needed.
+If agents run under [`agent9s`](https://github.com/seunggabi/claude-dashboard), the plugin reads its per-session state (tmux `@claude_state`). No terminal title setup is needed.
 
 ```bash
-claude-dashboard setup
+agent9s setup   # up to v0.27.1: claude-dashboard setup
 ```
 
 It registers its hooks in `~/.claude/settings.json`: `UserPromptSubmit`/`PostToolUse` → active, `PermissionRequest` and `Notification` (`elicitation_dialog`) → waiting, `Stop`/`SessionEnd` → idle.
@@ -423,7 +425,7 @@ It registers its hooks in `~/.claude/settings.json`: `UserPromptSubmit`/`PostToo
 - The session path must equal the project path or its resolved path.
 - With several sessions in one folder, waiting wins over active, and active over the rest. On a tie, the one longer in that state wins.
 - Codex, Gemini CLI and OpenCode can set the same state. See [Other agents](#other-agents-codex-gemini-cli-opencode).
-- Without claude-dashboard, use terminal titles.
+- Without agent9s, use terminal titles.
 
 ## Terminal status (⏳/✓)
 
@@ -492,7 +494,7 @@ Then set ⏳/❓/✓ from hooks. See [`hooks/claude-tab-title.sh`](hooks/claude-
 | `waiting`, `wait`, `input` | ❓ |
 | anything else or nothing | ✓ |
 
-- Inside tmux it sets only the session option `@claude_state` (what claude-dashboard sets for Claude Code).
+- Inside tmux it sets only the session option `@claude_state` (what agent9s sets for Claude Code).
 - Outside tmux it writes the title `⏳|❓|✓ <branch>` to the terminal.
 - It prints nothing and always exits 0.
 - Copy it somewhere stable (e.g. `~/.local/bin/agent-tab-state.sh`) and point the agent at it. Replace `/path/` below.
@@ -631,13 +633,13 @@ JDK 21+ comes from `JAVAC`, else `/usr/libexec/java_home`, else the IDE's bundle
 
 ## How it compares
 
-Agent Tabs keeps your full JetBrains IDE: no separate app and no worktrees required. With claude-dashboard, agents run in tmux, so they keep running when the IDE restarts. Tools that solve a similar problem:
+Agent Tabs keeps your full JetBrains IDE: no separate app and no worktrees required. With agent9s, agents run in tmux, so they keep running when the IDE restarts. Tools that solve a similar problem:
 
 Score: fit for "many projects, each with an agent, inside a JetBrains IDE" (subjective, author's opinion, as of 2026-12). "?" means the project's own docs don't say.
 
 | Tool | Form | Keeps your IDE | Worktree required | Agent state shown | Agents | Install | Score |
 |---|---|---|---|---|---|---|---|
-| **Agent Tabs** + [claude-dashboard](https://github.com/seunggabi/claude-dashboard) | JetBrains IDE plugin (macOS tabs; Windows/Linux windows) + tmux TUI (macOS/Linux) | Yes, works inside it | No | ⏳ working / ❓ waiting / ✓ done on each tab | Claude Code (state via hooks); Codex, Gemini CLI, OpenCode via `hooks/agent-tab-state.sh` (configs unverified end to end); any CLI via a ⏳ terminal title | Marketplace or GitHub release; `brew install seunggabi/tap/claude-dashboard` | 8 |
+| **Agent Tabs** + [agent9s](https://github.com/seunggabi/claude-dashboard) | JetBrains IDE plugin (macOS tabs; Windows/Linux windows) + tmux TUI (macOS/Linux) | Yes, works inside it | No | ⏳ working / ❓ waiting / ✓ done on each tab | Claude Code (state via hooks); Codex, Gemini CLI, OpenCode via `hooks/agent-tab-state.sh` (configs unverified end to end); any CLI via a ⏳ terminal title | Marketplace or GitHub release; `brew install seunggabi/tap/claude-dashboard` | 8 |
 | [Air in IDEs](https://www.jetbrains.com/air/ides/) (JetBrains, EAP) | JetBrains IDE plugin | Yes, works inside it | No (local by default; worktree and cloud are options) | ? | Codex, Junie, ACP agents; Claude Code via a terminal tab | Bundled in 2026.3; Marketplace for 2026.2 | 6 |
 | [herdr](https://github.com/herdrdev/herdr) | Terminal workspace (TUI) | Runs next to it, in any terminal | No | working / blocked / idle on each pane | Claude Code, Codex, Cursor, OpenCode, Grok, and more | `brew install herdr` | 6 |
 | [Orca](https://github.com/stablyai/orca) | Desktop app (macOS/Windows/Linux) + mobile | Separate app | Yes, a worktree per task | "Needs you" list + notifications | Claude Code, Codex, and other CLI agents | `brew install --cask stablyai/orca/orca` | 5 |
@@ -645,7 +647,7 @@ Score: fit for "many projects, each with an agent, inside a JetBrains IDE" (subj
 | [cmux](https://github.com/manaflow-ai/cmux) | macOS terminal app | Separate terminal | No | Waiting ring + unread notifications (via hooks) | Claude Code, Codex, OpenCode, and more | `brew install --cask cmux` (after `brew tap manaflow-ai/cmux`) | 5 |
 | [Claude Squad](https://github.com/smtg-ai/claude-squad) | TUI (tmux) | Separate terminal | Yes, a worktree per session | Running / Ready / Paused | Claude Code, Codex, Gemini, Aider, and more | `brew install claude-squad` | 4 |
 
-- Use **Agent Tabs + claude-dashboard** if you work with one IntelliJ window per project (merged into tabs on macOS, separate windows on Windows/Linux), each with its own Claude Code session.
+- Use **Agent Tabs + agent9s** if you work with one IntelliJ window per project (merged into tabs on macOS, separate windows on Windows/Linux), each with its own Claude Code session.
 - Use **Air in IDEs** if you want JetBrains' own agent sessions inside one project, with ACP agents or cloud runs.
 - Use **herdr** if you live in the terminal and want agents that keep running after you detach, across local and SSH machines.
 - Use **Orca** if you want one app for parallel worktrees, diffs, a browser, mobile replies, and bots that start from Slack or GitHub.

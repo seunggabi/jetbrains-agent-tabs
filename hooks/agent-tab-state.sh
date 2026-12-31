@@ -1,6 +1,6 @@
 #!/bin/bash
 # Usage: agent-tab-state.sh active|waiting|idle [ignored…] — for any coding agent's hooks (Codex, Gemini CLI, OpenCode, …).
-# In tmux: sets the session's @claude_state to "<state>:<epoch>" (the same option claude-dashboard's Claude Code hooks set),
+# In tmux: sets the session's @claude_state to "<state>:<epoch>" (the same option agent9s's Claude Code hooks set),
 # which Agent Tabs reads as ⏳ / ❓ / ✓. Outside tmux: sets the terminal title to ⏳|❓|✓ <branch> instead.
 # Never fails and prints nothing, so it can't disturb the agent; hook JSON on stdin is drained, extra arguments are ignored.
 [ -t 0 ] || cat >/dev/null 2>&1
