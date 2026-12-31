@@ -29,6 +29,7 @@ class AgentStarterTest {
 
   @Test void continuesLastConversationOnlyWhenThereIsOne() {
     assertEquals("'/opt/homebrew/bin/claude-dashboard' new --args \"-c\"", AgentStarter.command("/opt/homebrew/bin/claude-dashboard", true));
+    assertEquals("'/opt/homebrew/bin/agent9s' new", AgentStarter.command("/opt/homebrew/bin/agent9s", false));
     assertEquals("'/opt/homebrew/bin/claude-dashboard' new", AgentStarter.command("/opt/homebrew/bin/claude-dashboard", false));
   }
 
