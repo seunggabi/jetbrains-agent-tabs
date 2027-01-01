@@ -35,6 +35,13 @@ class SetupTest {
     assertTrue(c.contains("/Users/me/.local/bin/agent9s") && c.contains("/Users/me/go/bin/claude-dashboard"), c.toString());
   }
 
+  @Test void commandsExistInTheInstalledVersion() {
+    assertEquals("'/opt/homebrew/bin/brew' install seunggabi/tap/claude-dashboard && claude-dashboard setup",
+        Setup.installCommand("/opt/homebrew/bin/brew"), "the command that every version has");
+    assertEquals("agent9s", Setup.commandName("/opt/homebrew/bin/agent9s"));
+    assertEquals("claude-dashboard", Setup.commandName("/Users/me/go/bin/claude-dashboard"));
+  }
+
   @Test void theOldCommandIsUsedUntilAgent9sIsThere(@TempDir Path dir) throws IOException {
     String now = dir.resolve("agent9s").toString(), old = dir.resolve("claude-dashboard").toString();
     String[] candidates = {now, old};

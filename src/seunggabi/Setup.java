@@ -127,16 +127,25 @@ public final class Setup implements ProjectActivity {
         NotificationType.INFORMATION);
     n.addAction(NotificationAction.createSimpleExpiring(brew != null ? "Install" : "Open install page", () -> {
       if (brew == null) BrowserUtil.browse(REPO);
-      // the old command: every version has it, agent9s only those after v0.27.1
-      else terminal(p, "'" + brew + "' install seunggabi/tap/claude-dashboard && claude-dashboard setup");
+      else terminal(p, installCommand(brew));
     }));
     n.notify(p);
+  }
+
+  /** Ends in the old command: every version has it, agent9s only those after v0.27.1. */
+  static String installCommand(String brew) {
+    return "'" + brew + "' install seunggabi/tap/claude-dashboard && claude-dashboard setup";
+  }
+
+  /** The command this user has, from its path: agent9s or claude-dashboard. */
+  static String commandName(String dash) {
+    return Path.of(dash).getFileName().toString();
   }
 
   static synchronized void hookMissing(Project p, String dash) {
     if (hookShown || p.isDisposed()) return;
     hookShown = true;
-    String name = Path.of(dash).getFileName().toString(); // the command this user has: agent9s or claude-dashboard
+    String name = commandName(dash);
     Notification n = new Notification("Agent Tabs", name + " hooks are not set up",
         "Run <code>" + name + " setup</code> once so the tabs show when Claude works (⏳) or waits for you (❓).",
         NotificationType.INFORMATION);
