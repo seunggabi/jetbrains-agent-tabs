@@ -32,8 +32,7 @@ public final class Setup implements ProjectActivity {
   /** Bump to show the getting-started notification again; not the plugin version. */
   static final String VERSION = "1.0.0";
   private static final String WELCOMED = "branch.tab.welcomed";
-  // the repository and the Homebrew formula still have the old name
-  private static final String REPO = "https://github.com/seunggabi/claude-dashboard";
+  private static final String REPO = "https://github.com/seunggabi/agent9s";
   private static final String TABBING = "AppleWindowTabbingMode";
   /** An action that Project Window Tabs (plugin id seunggabi.window-tabs) registers: present only while it is installed and enabled. */
   private static final String WINDOW_TABS_ACTION = "WindowTabs.Stack";
