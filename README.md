@@ -20,7 +20,7 @@ JetBrains IDE plugin that shows the agent status and branch in the project windo
 Pairs with [agent9s](https://github.com/seunggabi/agent9s), formerly claude-dashboard. With it, opening a project starts a Claude Code session in tmux (see [Agent autostart](#agent-autostart)), and its state (working / waiting for you / done) shows on the tab. See [Agent status with agent9s](#agent-status-with-agent9s-recommended).
 
 ```bash
-brew install seunggabi/tap/claude-dashboard && claude-dashboard setup
+brew install seunggabi/tap/agent9s && agent9s setup
 ```
 
 ```
@@ -300,12 +300,12 @@ Input:
 
 ### agent9s
 
-- agent9s is the new name of claude-dashboard. Its Homebrew formula still has the old name.
+- agent9s is the new name of claude-dashboard. To move an installed claude-dashboard over, run `brew upgrade seunggabi/tap/agent9s` with the full name, then `agent9s setup`.
 - The plugin runs `agent9s` when it is installed, else `claude-dashboard`. Versions up to v0.27.1 have only the old command; newer ones have both.
 - Without agent9s, a notification offers **Install**. A terminal tab runs:
 
 ```bash
-brew install seunggabi/tap/claude-dashboard && claude-dashboard setup
+brew install seunggabi/tap/agent9s && agent9s setup
 ```
 
 - **Install** uses Homebrew on macOS or Linuxbrew on Linux.
@@ -639,7 +639,7 @@ Score: fit for "many projects, each with an agent, inside a JetBrains IDE" (subj
 
 | Tool | Form | Keeps your IDE | Worktree required | Agent state shown | Agents | Install | Score |
 |---|---|---|---|---|---|---|---|
-| **Agent Tabs** + [agent9s](https://github.com/seunggabi/agent9s) | JetBrains IDE plugin (macOS tabs; Windows/Linux windows) + tmux TUI (macOS/Linux) | Yes, works inside it | No | ⏳ working / ❓ waiting / ✓ done on each tab | Claude Code (state via hooks); Codex, Gemini CLI, OpenCode via `hooks/agent-tab-state.sh` (configs unverified end to end); any CLI via a ⏳ terminal title | Marketplace or GitHub release; `brew install seunggabi/tap/claude-dashboard` | 8 |
+| **Agent Tabs** + [agent9s](https://github.com/seunggabi/agent9s) | JetBrains IDE plugin (macOS tabs; Windows/Linux windows) + tmux TUI (macOS/Linux) | Yes, works inside it | No | ⏳ working / ❓ waiting / ✓ done on each tab | Claude Code (state via hooks); Codex, Gemini CLI, OpenCode via `hooks/agent-tab-state.sh` (configs unverified end to end); any CLI via a ⏳ terminal title | Marketplace or GitHub release; `brew install seunggabi/tap/agent9s` | 8 |
 | [Air in IDEs](https://www.jetbrains.com/air/ides/) (JetBrains, EAP) | JetBrains IDE plugin | Yes, works inside it | No (local by default; worktree and cloud are options) | ? | Codex, Junie, ACP agents; Claude Code via a terminal tab | Bundled in 2026.3; Marketplace for 2026.2 | 6 |
 | [herdr](https://github.com/herdrdev/herdr) | Terminal workspace (TUI) | Runs next to it, in any terminal | No | working / blocked / idle on each pane | Claude Code, Codex, Cursor, OpenCode, Grok, and more | `brew install herdr` | 6 |
 | [Orca](https://github.com/stablyai/orca) | Desktop app (macOS/Windows/Linux) + mobile | Separate app | Yes, a worktree per task | "Needs you" list + notifications | Claude Code, Codex, and other CLI agents | `brew install --cask stablyai/orca/orca` | 5 |
