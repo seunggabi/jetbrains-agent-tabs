@@ -131,9 +131,9 @@ public final class Setup implements ProjectActivity {
     n.notify(p);
   }
 
-  /** Ends in the old command: every version has it, agent9s only those after v0.27.1. */
+  /** The new formula name: Homebrew refuses a first install by the old one, although the tap lists the rename. */
   static String installCommand(String brew) {
-    return "'" + brew + "' install seunggabi/tap/claude-dashboard && claude-dashboard setup";
+    return "'" + brew + "' install seunggabi/tap/agent9s && agent9s setup";
   }
 
   /** The command this user has, from its path: agent9s or claude-dashboard. */

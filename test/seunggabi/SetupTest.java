@@ -36,8 +36,8 @@ class SetupTest {
   }
 
   @Test void commandsExistInTheInstalledVersion() {
-    assertEquals("'/opt/homebrew/bin/brew' install seunggabi/tap/claude-dashboard && claude-dashboard setup",
-        Setup.installCommand("/opt/homebrew/bin/brew"), "the command that every version has");
+    assertEquals("'/opt/homebrew/bin/brew' install seunggabi/tap/agent9s && agent9s setup",
+        Setup.installCommand("/opt/homebrew/bin/brew"), "Homebrew refuses a first install by the old name");
     assertEquals("agent9s", Setup.commandName("/opt/homebrew/bin/agent9s"));
     assertEquals("claude-dashboard", Setup.commandName("/Users/me/go/bin/claude-dashboard"));
   }
