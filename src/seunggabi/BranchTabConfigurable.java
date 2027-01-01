@@ -54,7 +54,7 @@ public final class BranchTabConfigurable implements Configurable {
     root.add(Box.createVerticalStrut(8));
     root.add(flag("branch.tab.shortcuts", (SystemInfo.isMac ? "Tab" : "Window") + " shortcuts: "
         + Shortcuts.summary(Shortcuts.os(SystemInfo.isMac, SystemInfo.isWindows))));
-    root.add(flag("branch.tab.agent.autostart", "Run agent9s new in a terminal tab when a project opens (if installed)"));
+    root.add(flag("branch.tab.agent.autostart", "Run agent9s new (claude-dashboard new up to v0.27.1) in a terminal tab when a project opens (if installed)"));
     root.add(flag("branch.tab.agent.continue", "Continue the folder's last Claude Code conversation in a new session (claude -c)"));
     root.add(text("branch.tab.agent.command", "Start Agent without agent9s", "e.g. claude"));
     root.add(flag("branch.tab.pr", "PR number and CI (#123 ✓ / ⏳ / ✗) per tab via gh, every 60 s (trusted projects only)"));
